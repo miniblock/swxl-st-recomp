@@ -46,7 +46,7 @@ namespace Samurai {
             Check(!Command.Build(fixture,"xl",new Ini("")).StartInfo().EnvironmentVariables.ContainsKey("PS2_TEST_INHERITED"),"PS2 environment cleared");
             Environment.SetEnvironmentVariable("PS2_TEST_INHERITED",null);
             report.Add("PASS: 18 command combinations and inherited PS2_* cleanup.");
-            foreach(var pair in new Dictionary<string,string>{{"memcard\\Mcd001.ps2",CardSeed.Game},{"memcard\\Mcd001.backups\\Mcd001_x.ps2","saves\\Mcd001.backups\\Mcd001_x.ps2"},{"memcard\\card.ps2","saves\\card.ps2"},
+            foreach(var pair in new Dictionary<string,string>{{"memcard\\Mcd001.ps2",CardSeed.Game},{"memcard\\Mcd001.backups\\Mcd001_x.ps2","saves\\game.backups\\game_x.ps2"},{"memcard\\card.ps2","saves\\card.ps2"},
                 {"datos\\purgatory\\tarjeta.ps2",CardSeed.Purgatory},{"data\\purgatory\\card.ps2",CardSeed.Purgatory},{"memcard-backups\\d\\memcard\\Mcd001.ps2","save-backups\\d\\saves\\game.sav"},{"memcards-respaldo\\Mcd002.ps2","save-backups\\game-2.sav"}})
                 Check(Names.PathName(pair.Key)==pair.Value,"path "+pair.Key+" -> "+Names.PathName(pair.Key));
             report.Add("PASS: old save locations map to the new names; everything else beside the saves keeps its name.");

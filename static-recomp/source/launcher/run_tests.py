@@ -80,7 +80,7 @@ left=sorted({str(p.relative_to(A).parts[0]) for p in A.rglob('*') if p.is_file()
 shutil.rmtree(A)
 # 5. migrations
 def english(r):
-    copy(EN,r,('discs','memcard','memcard-backups','compiler','logs','states','card.ps2','keys.ini','progress.txt','migration-notes.txt'))
+    copy(EN,r,('discs','saves','save-backups','purgatory.sav','purgatory.backups','memcard','memcard-backups','compiler','logs','states','card.ps2','keys.ini','progress.txt','migration-notes.txt'))
     exp={}
     for old,new in {'memcard/Mcd001.ps2':'saves/game.sav','memcard/keys.ini':'saves/keys.ini','memcard/import-sw1.dat':'saves/import-sw1.dat','memcard/states/run_1.inputs.ps2':'saves/states/run_1.inputs.ps2','memcard/Mcd001.backups/Mcd001_2026.ps2':'saves/game.backups/game_2026.ps2',
       'memcard/my notes.txt':'saves/my notes.txt','data/purgatory/card.ps2':'data/purgatory/purgatory.sav','data/purgatory/progress.txt':'data/purgatory/progress.txt','data/purgatory/keys.ini':'data/purgatory/keys.ini','data/purgatory/card.backups/card_1.ps2':'data/purgatory/purgatory.backups/purgatory_1.ps2',
