@@ -1,0 +1,34 @@
+# One translation table: packaging, configuration and migration.
+discos	discs
+datos	data
+texturas	textures
+programa-16x9	program-16x9
+programa-4x3	program-4x3
+programa-purgatory	program-purgatory
+parches.txt	patches.txt
+ultimo.log	last.log
+progreso.txt	progress.txt
+tarjeta.ps2	purgatory.sav
+card.ps2	purgatory.sav
+torre.bin	tower.bin
+piscina.bin	pool.bin
+botones_xbox	buttons_xbox
+botones_ps5	buttons_shapes
+buttons_ps5	buttons_shapes
+memcards-respaldo	save-backups
+memcard-backups	save-backups
+memcard	saves
+Mcd001.ps2	game.sav
+Mcd002.ps2	game-2.sav
+LEEME.txt	README.txt
+Jugar-XL.bat	Samurai Warriors.exe
+Jugar-SW1.bat	Samurai Warriors.exe
+Jugar-Purgatory.bat	Samurai Warriors.exe
+RESOLUCION_INTERNA	INTERNAL_RESOLUTION
+ASPECTO	ASPECT
+BOTONES	BUTTONS
+SONIDO	SOUND
+IMPORT_AUTOMATICO	AUTO_IMPORT
+TEXTURAS_MEJORADAS	HD_TEXTURES
+PANTALLA_COMPLETA	FULLSCREEN
+estereo	stereo

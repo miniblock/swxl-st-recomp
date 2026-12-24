@@ -1,0 +1,54 @@
+gametitle=Samurai Warriors: Xtreme Legends (NTSC-U) (SLUS-21080)
+// IMPORT automatico de Samurai Warriors al arrancar (hook propio de este port, no es de PCSX2).
+// 0x1FF610: jal 0x1FF840 (init de arranque) -> jal 0x000FF000, que llama al init y luego repite el estado 3 del hilo
+// de IMPORT 0x2FDA20 (0x139CE0("linkdata.bns") + los 5 cargadores de 0x334310) con el disco SW1 puesto por el runtime
+// (syscall 0x0D15, solo con PS2_AUTO_IMPORT=1), y 0x1618C0 + 0x139C60 como al terminar el IMPORT. Ver work\re\import\informe.md.
+// 0x80000-0xFFFFF no lo usa ni el juego ni el runtime (kernel HLE debajo de 0x80000).
+patch=0,EE,001FF610,word,0c03fc00
+patch=0,EE,000FF000,word,27bdffe0
+patch=0,EE,000FF004,word,ffbf0000
+patch=0,EE,000FF008,word,ffb00008
+patch=0,EE,000FF00C,word,0c07fe10
+patch=0,EE,000FF010,word,00000000
+patch=0,EE,000FF014,word,24030d15
+patch=0,EE,000FF018,word,24040001
+patch=0,EE,000FF01C,word,0000000c
+patch=0,EE,000FF020,word,10400022
+patch=0,EE,000FF024,word,00000000
+patch=0,EE,000FF028,word,0c04f6e0
+patch=0,EE,000FF02C,word,24040000
+patch=0,EE,000FF030,word,0c04f6dc
+patch=0,EE,000FF034,word,00000000
+patch=0,EE,000FF038,word,3c040036
+patch=0,EE,000FF03C,word,0c04e738
+patch=0,EE,000FF040,word,2484c950
+patch=0,EE,000FF044,word,3c100033
+patch=0,EE,000FF048,word,26104310
+patch=0,EE,000FF04C,word,8e190000
+patch=0,EE,000FF050,word,0320f809
+patch=0,EE,000FF054,word,00000000
+patch=0,EE,000FF058,word,8e190004
+patch=0,EE,000FF05C,word,0320f809
+patch=0,EE,000FF060,word,00000000
+patch=0,EE,000FF064,word,8e190008
+patch=0,EE,000FF068,word,0320f809
+patch=0,EE,000FF06C,word,00000000
+patch=0,EE,000FF070,word,8e19000c
+patch=0,EE,000FF074,word,0320f809
+patch=0,EE,000FF078,word,00000000
+patch=0,EE,000FF07C,word,8e190010
+patch=0,EE,000FF080,word,0320f809
+patch=0,EE,000FF084,word,00000000
+patch=0,EE,000FF088,word,24030d15
+patch=0,EE,000FF08C,word,24040000
+patch=0,EE,000FF090,word,0000000c
+patch=0,EE,000FF094,word,0c058630
+patch=0,EE,000FF098,word,00000000
+patch=0,EE,000FF09C,word,0c04e718
+patch=0,EE,000FF0A0,word,00000000
+patch=0,EE,000FF0A4,word,0c04f6e0
+patch=0,EE,000FF0A8,word,24040001
+patch=0,EE,000FF0AC,word,dfbf0000
+patch=0,EE,000FF0B0,word,dfb00008
+patch=0,EE,000FF0B4,word,03e00008
+patch=0,EE,000FF0B8,word,27bd0020
