@@ -29,7 +29,8 @@ namespace Samurai {
                 if(f.Length<24)return null;byte[] b=Disc.Read(f,f.Length-24,24);
                 if(Encoding.ASCII.GetString(b,0,8)!="SWXLPACK") {
                     string data=Path.Combine(Path.GetDirectoryName(exe),"Samurai Warriors.data");
-                    if(!Path.GetFileName(exe).Equals("Samurai Warriors Setup.exe",StringComparison.OrdinalIgnoreCase))return null;
+                    if(!Path.GetFileName(exe).Replace('.',' ').StartsWith("Samurai Warriors Setup",StringComparison.OrdinalIgnoreCase))return null; // GitHub writes dots, browsers add (1)
+                    if(!File.Exists(data))data=Path.Combine(Path.GetDirectoryName(exe),"Samurai.Warriors.data"); // the name after a GitHub download
                     if(!File.Exists(data))throw new FileNotFoundException("Keep Samurai Warriors Setup.exe and Samurai Warriors.data in the same folder, then open Setup again.");
                     var split=new Package{FileName=data,Offset=0,Length=new FileInfo(data).Length};
                     using(var z=split.Open())foreach(var e in z.Entries)split.Expanded=checked(split.Expanded+e.Length);
