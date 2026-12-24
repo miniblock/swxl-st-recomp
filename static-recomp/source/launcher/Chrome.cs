@@ -12,15 +12,14 @@ using System.Windows.Shell;
 namespace Samurai {
     // The window has no Windows frame: the olive band at the top is the title bar.
     sealed partial class Shell {
-        const double CanvasWidth=1100,CanvasHeight=720,BandBottom=98,Edge=6;
-        readonly WindowChrome chrome=new WindowChrome{CaptionHeight=BandBottom,ResizeBorderThickness=new Thickness(Edge),GlassFrameThickness=new Thickness(0,0,0,1),CornerRadius=new CornerRadius(0),UseAeroCaptionButtons=false};
+        const double CanvasWidth=1064,CanvasHeight=676,BandBottom=74;
+        readonly WindowChrome chrome=new WindowChrome{CaptionHeight=BandBottom,ResizeBorderThickness=new Thickness(0),GlassFrameThickness=new Thickness(0,0,0,1),CornerRadius=new CornerRadius(0),UseAeroCaptionButtons=false};
         Grid overlay,shellGrid; bool closeWhenStopped,confirmStop; string stopText=StopInstall;
         const string StopInstall="Everything goes back to how it was before. Your saves and disc images are safe.",StopPack="The game stays installed, without the new HD textures. You can add them later.";
         void InstallChrome() {
-            Width=CanvasWidth;Height=CanvasHeight;MinWidth=720;MinHeight=472;
+            Width=CanvasWidth;Height=CanvasHeight;ResizeMode=ResizeMode.CanMinimize;
             WindowChrome.SetWindowChrome(this,chrome);
-            SizeChanged+=(s,e)=>FitCaption();
-            StateChanged+=(s,e)=>FitCaption();LocationChanged+=(s,e)=>{if(WindowState==WindowState.Maximized)FitCaption();};
+            SizeChanged+=(s,e)=>FitCaption();StateChanged+=(s,e)=>{if(WindowState==WindowState.Maximized)WindowState=WindowState.Normal;}; // one size only
             SourceInitialized+=(s,e)=>{
                 // Windows 11 draws its own line around every window. Windows 10 does not know this setting and ignores it.
                 try{int none=unchecked((int)0xFFFFFFFE);DwmSetWindowAttribute(new WindowInteropHelper(this).Handle,34,ref none,4);}catch(DllNotFoundException){}catch(EntryPointNotFoundException){}
@@ -35,28 +34,8 @@ namespace Samurai {
         }
         // The page scales with the window, and so does the part that drags it.
         void FitCaption() {
-            Thickness hidden=Hidden();
-            if(shellGrid!=null)shellGrid.Margin=hidden;
-            double width=ActualWidth-hidden.Left-hidden.Right,height=ActualHeight-hidden.Top-hidden.Bottom;
-            if(width<1||height<1)return;
-            double scale=Math.Min(width/CanvasWidth,height/CanvasHeight);
-            chrome.CaptionHeight=Math.Max(1,hidden.Top+(height-CanvasHeight*scale)/2+BandBottom*scale-Edge);
+            if(ActualHeight>=1)chrome.CaptionHeight=Math.Max(1,ActualHeight/CanvasHeight*BandBottom);
         }
-        // Windows places the edges of a maximized window outside the work area of its monitor: keep the page inside it.
-        Thickness Hidden() {
-            var source=PresentationSource.FromVisual(this) as HwndSource;
-            if(WindowState!=WindowState.Maximized||source==null)return new Thickness(0);
-            var info=new MonitorInfo{Size=Marshal.SizeOf(typeof(MonitorInfo))};Box window;
-            if(!GetWindowRect(source.Handle,out window)||!GetMonitorInfo(MonitorFromWindow(source.Handle,2),ref info))return new Thickness(0);
-            Matrix scale=source.CompositionTarget.TransformFromDevice;
-            return new Thickness(Math.Max(0,info.Work.Left-window.Left)*scale.M11,Math.Max(0,info.Work.Top-window.Top)*scale.M22,
-                Math.Max(0,window.Right-info.Work.Right)*scale.M11,Math.Max(0,window.Bottom-info.Work.Bottom)*scale.M22);
-        }
-        [StructLayout(LayoutKind.Sequential)]struct Box{public int Left,Top,Right,Bottom;}
-        [StructLayout(LayoutKind.Sequential)]struct MonitorInfo{public int Size;public Box Monitor,Work;public uint Flags;}
-        [DllImport("user32.dll")]static extern IntPtr MonitorFromWindow(IntPtr window,uint flags);
-        [DllImport("user32.dll")]static extern bool GetMonitorInfo(IntPtr monitor,ref MonitorInfo info);
-        [DllImport("user32.dll")]static extern bool GetWindowRect(IntPtr window,out Box box);
         [DllImport("dwmapi.dll")]static extern int DwmSetWindowAttribute(IntPtr window,int attribute,ref int value,int size);
         Button TitleButton(string name,string shape,Action action) {
             var b=new Button{Width=38,Height=38,MinWidth=0,Padding=new Thickness(0),Margin=new Thickness(4,0,0,0),

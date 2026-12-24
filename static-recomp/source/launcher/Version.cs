@@ -6,5 +6,5 @@ using System.Reflection;
 [assembly: AssemblyFileVersion(Samurai.AppVersion.Number)]
 [assembly: AssemblyInformationalVersion(Samurai.AppVersion.Number)]
 namespace Samurai {
-    static class AppVersion { internal const string Number="1.0.0"; }
+    static class AppVersion { internal const string Number="1.0.1"; }
 }

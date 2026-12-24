@@ -36,6 +36,8 @@ The original game program is converted to C++ ahead of time and compiled as a 64
 4. Select **Install**, then open **Samurai Warriors** from the desktop or the Start menu.
 5. Choose a game and select **Play**.
 
+![Launcher](../screenshots/launcher.jpg)
+
 While playing, press **F1** for the menu, or hold **Select/View** and press **Start/Menu** on a controller.
 
 ## Where your progress is kept

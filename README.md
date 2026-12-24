@@ -58,9 +58,19 @@ Captured from the current build in 16:9, with 3x internal resolution and the opt
 |:---:|:---:|
 | ![Character select](docs/screenshots/character-select.jpg) | ![Battle map with Xbox buttons](docs/screenshots/battle-map.jpg) |
 
-| Launcher | Adding your discs and HD pack |
+### Launcher and installer
+
+| Choosing a game | Purgatory Castle |
 |:---:|:---:|
-| ![Launcher](docs/screenshots/launcher.jpg) | ![Adding your discs and HD pack](docs/screenshots/launcher-discs.jpg) |
+| ![Choosing a game](docs/screenshots/launcher.jpg) | ![Purgatory Castle](docs/screenshots/launcher-purgatory.jpg) |
+
+| Settings | Adding your discs and HD pack |
+|:---:|:---:|
+| ![Settings](docs/screenshots/launcher-settings.jpg) | ![Adding your discs and HD pack](docs/screenshots/launcher-discs.jpg) |
+
+| Setup | Installing |
+|:---:|:---:|
+| ![Setup](docs/screenshots/setup-welcome.jpg) | ![Installing](docs/screenshots/setup-installing.jpg) |
 
 ## What is new
 

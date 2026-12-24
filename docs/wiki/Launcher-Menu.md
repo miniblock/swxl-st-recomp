@@ -21,6 +21,10 @@ If something is missing, the entry is dimmed and tells you what to add. Once you
 
 Only one game can run at a time.
 
+Drag the top band to move the window. Its size is fixed, and it opens smaller on a small screen.
+
+![Purgatory Castle selected](../screenshots/launcher-purgatory.jpg)
+
 ## Controls
 
 | Action | Keyboard and mouse | Xbox controller |
@@ -33,6 +37,8 @@ Only one game can run at a time.
 | Back / exit | Esc | B |
 
 ## Settings
+
+![Settings](../screenshots/launcher-settings.jpg)
 
 Changes apply the next time you start a game. **Save** keeps them, **Back** discards them, and **Recommended** restores the default values so you can review and save them.
 
@@ -74,11 +80,15 @@ Choose a file with the button on its card, or drag it onto a card. **Find My Fil
 
 ## Installing
 
+![Setup](../screenshots/setup-welcome.jpg)
+
 1. **Welcome.** Select **Next**. No administrator password is needed.
 2. **Choose a folder.** Setup shows the space needed and the space available. Use an empty folder, not the root of a drive.
 3. **Your discs.** Xtreme Legends is required to continue. The rest can be added later.
 4. **Install.** You can cancel; a previous installation is then restored.
 5. **Ready to play.** Leave **Play now** checked to open the launcher.
+
+![Installing](../screenshots/setup-installing.jpg)
 
 ## Updating
 

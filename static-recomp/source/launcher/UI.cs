@@ -26,7 +26,7 @@ namespace Samurai {
             var backdrop=new Grid{Margin=new Thickness(-2),IsHitTestVisible=false};
             backdrop.Children.Add(new System.Windows.Controls.Image{Source=Image("menu-paper.jpg"),Stretch=Stretch.UniformToFill,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center});
             string game=page=="main"?selected:"xl";
-            var art=new System.Windows.Controls.Image{Source=Image("art-"+game+".png"),Width=game=="sw1"?650:game=="purgatory"?670:440,Height=660,Stretch=Stretch.Uniform,
+            var art=new System.Windows.Controls.Image{Source=Image("art-"+game+".png"),Width=game=="sw1"?650:game=="purgatory"?670:440,Height=640,Stretch=Stretch.Uniform,
                 HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Bottom,Opacity=page=="main"||page=="welcome"?.96:.25,Margin=new Thickness(0,0,game=="sw1"?-50:0,0),IsHitTestVisible=false};
             var artPage=new Grid{Width=CanvasWidth,Height=CanvasHeight};artPage.Children.Add(art);
             backdrop.Children.Add(new Viewbox{Stretch=Stretch.Uniform,HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Bottom,Margin=new Thickness(2),Child=artPage});
@@ -38,27 +38,27 @@ namespace Samurai {
             previousArt=game;
             backdrop.Children.Add(new Border{Background=new LinearGradientBrush(new GradientStopCollection{
                 new GradientStop(Color.FromArgb(175,7,12,13),0),new GradientStop(Color.FromArgb(115,7,12,13),.53),new GradientStop(Color.FromArgb(0,7,12,13),.82)},0),IsHitTestVisible=false});
-            var layout=new Grid{Margin=new Thickness(42,24,42,20)};
+            var layout=new Grid();
             layout.RowDefinitions.Add(new RowDefinition{Height=new GridLength(98)});
             layout.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});
             layout.RowDefinitions.Add(new RowDefinition{Height=new GridLength(94)});
             canvas.Children.Add(layout);
-            var band=new Border{Height=74,VerticalAlignment=VerticalAlignment.Top,BorderThickness=new Thickness(0,1,0,1),BorderBrush=new SolidColorBrush(Color.FromRgb(196,197,172)),Background=Olive};
-            var header=new Grid{Margin=new Thickness(23,0,23,0)};header.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});header.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(345)});header.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(92)});
+            var band=new Border{Height=BandBottom,VerticalAlignment=VerticalAlignment.Top,BorderThickness=new Thickness(0,0,0,1),BorderBrush=new SolidColorBrush(Color.FromRgb(196,197,172)),Background=Olive};
+            var header=new Grid{Margin=new Thickness(47,0,30,0)};header.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});header.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(345)});header.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(92)});
             heading=Serif(title,31);heading.VerticalAlignment=VerticalAlignment.Center;header.Children.Add(heading);
             subtitle=Serif(detail,15);subtitle.Foreground=muted;subtitle.VerticalAlignment=VerticalAlignment.Center;subtitle.TextAlignment=TextAlignment.Right;Grid.SetColumn(subtitle,1);header.Children.Add(subtitle);
             var titleButtons=TitleButtons();Grid.SetColumn(titleButtons,2);header.Children.Add(titleButtons);
             band.Child=header;layout.Children.Add(band);
-            body=new Grid{Margin=new Thickness(0,0,0,10)};Grid.SetRow(body,1);layout.Children.Add(body);
-            var bottom=new Border{BorderThickness=new Thickness(0,1,0,1),BorderBrush=new SolidColorBrush(Color.FromRgb(180,183,161)),Background=Olive};
+            body=new Grid{Margin=new Thickness(24,0,24,10)};Grid.SetRow(body,1);layout.Children.Add(body);
+            var bottom=new Border{BorderThickness=new Thickness(0,1,0,0),BorderBrush=new SolidColorBrush(Color.FromRgb(180,183,161)),Background=Olive};
             Grid.SetRow(bottom,2);layout.Children.Add(bottom);
             var bottomGrid=new Grid();bottomGrid.RowDefinitions.Add(new RowDefinition{Height=new GridLength(61)});bottomGrid.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});bottom.Child=bottomGrid;
-            footer=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(6,9,0,5)};bottomGrid.Children.Add(footer);
+            footer=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(30,9,0,5)};bottomGrid.Children.Add(footer);
             string hint=page=="settings"?"↑ ↓  choose     ← →  adjust     Enter / A  change     Esc / B  back":
                 page=="main"?"↑ ↓  choose     Enter / A  play     X  settings     Y  add discs     Esc / B  exit":
                 "Enter / A  select     Tab / ↑ ↓  move     Esc / B  back";
-            var help=Serif(hint,15);help.Margin=new Thickness(20,0,16,0);help.VerticalAlignment=VerticalAlignment.Center;help.Foreground=muted;Grid.SetRow(help,1);bottomGrid.Children.Add(help);
-            var version=Serif("Version "+AppVersion.Number,13);version.Margin=new Thickness(0,0,20,0);version.HorizontalAlignment=HorizontalAlignment.Right;version.VerticalAlignment=VerticalAlignment.Center;version.Foreground=muted;Grid.SetRow(version,1);bottomGrid.Children.Add(version);
+            var help=Serif(hint,15);help.Margin=new Thickness(44,0,16,0);help.VerticalAlignment=VerticalAlignment.Center;help.Foreground=muted;Grid.SetRow(help,1);bottomGrid.Children.Add(help);
+            var version=Serif("Version "+AppVersion.Number,13);version.Margin=new Thickness(0,0,44,0);version.HorizontalAlignment=HorizontalAlignment.Right;version.VerticalAlignment=VerticalAlignment.Center;version.Foreground=muted;Grid.SetRow(version,1);bottomGrid.Children.Add(version);
             shellGrid=new Grid();shellGrid.Children.Add(backdrop);shellGrid.Children.Add(new Viewbox{Stretch=Stretch.Uniform,Child=canvas});Content=shellGrid;FitCaption();
         }
         readonly Button[] mainRows=new Button[3];

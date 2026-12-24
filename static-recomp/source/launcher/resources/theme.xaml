@@ -31,7 +31,7 @@
  <Style x:Key="MenuRow" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
    <Grid x:Name="Surface" Background="{TemplateBinding Background}">
-    <Border x:Name="Glow" Margin="-172,0,-24,0" Background="{DynamicResource MenuGlow}" IsHitTestVisible="False" Visibility="Collapsed"/>
+    <Border x:Name="Glow" Margin="-154,0,-24,0" Background="{DynamicResource MenuGlow}" IsHitTestVisible="False" Visibility="Collapsed"/>
     <ContentPresenter x:Name="Label" Margin="{TemplateBinding Padding}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
    </Grid>
    <ControlTemplate.Triggers>

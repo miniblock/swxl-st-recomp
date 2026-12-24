@@ -388,13 +388,13 @@ namespace Samurai {
             foreach(var pair in views)foreach(double scale in new[]{1.0,1.5}) {
                 pair.Value();
                 UpdateLayout();
-                shellGrid.Measure(new Size(1100,720));shellGrid.Arrange(new Rect(0,0,1100,720));shellGrid.UpdateLayout();
+                shellGrid.Measure(new Size(CanvasWidth,CanvasHeight));shellGrid.Arrange(new Rect(0,0,CanvasWidth,CanvasHeight));shellGrid.UpdateLayout();
                 var frame=new DispatcherFrame();
                 Dispatcher.BeginInvoke(new Action(()=>frame.Continue=false),DispatcherPriority.Background);
                 Dispatcher.PushFrame(frame);
                 var visual=new DrawingVisual();
-                using(var drawing=visual.RenderOpen())drawing.DrawRectangle(new VisualBrush(shellGrid){Stretch=Stretch.Fill,ViewboxUnits=BrushMappingMode.Absolute,Viewbox=new Rect(0,0,1100,720)},null,new Rect(0,0,1100,720));
-                var bitmap=new RenderTargetBitmap((int)(1100*scale),(int)(720*scale),96*scale,96*scale,PixelFormats.Pbgra32);bitmap.Render(visual);
+                using(var drawing=visual.RenderOpen())drawing.DrawRectangle(new VisualBrush(shellGrid){Stretch=Stretch.Fill,ViewboxUnits=BrushMappingMode.Absolute,Viewbox=new Rect(0,0,CanvasWidth,CanvasHeight)},null,new Rect(0,0,CanvasWidth,CanvasHeight));
+                var bitmap=new RenderTargetBitmap((int)(CanvasWidth*scale),(int)(CanvasHeight*scale),96*scale,96*scale,PixelFormats.Pbgra32);bitmap.Render(visual);
                 var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));
                 using(var f=File.Create(Path.Combine(folderPath,pair.Key+"-"+(int)(scale*100)+".png")))encoder.Save(f);
                 CheckLayout(body,pair.Key);
