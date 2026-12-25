@@ -8,10 +8,6 @@
 
 `Windows 10/11 x64` · `Direct3D 12 / Vulkan` · `60 FPS` · `Bring your own game`
 
-> [!IMPORTANT]
-> This is an **unofficial, non-commercial fan project**. It is not made, endorsed, sponsored or approved by KOEI TECMO GAMES or Sony Interactive Entertainment.
-> **This repository contains source code and a few screenshots.** The source tree has no game data, disc images, texture files, music, video, fonts or executables. You need your own legally obtained copies of the games.
-
 ---
 
 ## Contents
@@ -162,7 +158,7 @@ Development and testing used an NVIDIA Quadro M5000 and a GeForce RTX 3060. Othe
 
 ## Installation
 
-The packaged build is **not published**, because it contains code derived from the original games. This repository offers the source code and guides. The steps below are for a package you have built yourself; see [Building from source](#building-from-source).
+This repository offers the source code and guides. The steps below are for a package you have built yourself; see [Building from source](#building-from-source).
 
 1. Keep `Samurai Warriors Setup.exe` and `Samurai Warriors.data` in the same folder.
 2. Open `Samurai Warriors Setup.exe` and choose where to install.
@@ -286,14 +282,8 @@ Above all, thank you to **Omega Force** and **KOEI**, whose work made this worth
 
 AI was used for reverse engineering, writing code, building tools, testing and documentation, including this page. A person directed the project, made its design decisions and played the results.
 
-**Disclaimer.** AI-generated code can contain errors that testing has not found. The software is provided as is, without warranty of any kind. Back up your saved games, and review the code before you rely on it. The AI companies named above do not sponsor or endorse this project.
-
 ## Legal notice
 
-Screenshots show the games running and are included only to illustrate the project. Their content belongs to its respective owners and is not covered by the MIT License.
-
-*Samurai Warriors*, *Samurai Warriors: Xtreme Legends*, their characters, artwork, music and related marks are the property of **KOEI TECMO GAMES CO., LTD.** "PlayStation" is a trademark of **Sony Interactive Entertainment Inc.** "Xbox" and "Windows" are trademarks of **Microsoft Corporation**. All other trademarks belong to their owners and are used only for identification.
-
-This project is for preservation, research and personal use. **Do not ask for or share** disc images, game files or texture packs here. The packaged build contains code derived from the original games: it is for private use and must not be redistributed.
+This is an unofficial fan project, not affiliated with KOEI TECMO GAMES or Sony Interactive Entertainment. You need your own copies of the games. All trademarks, artwork and game content belong to their respective owners.
 
 The original code in this repository is available under the [MIT License](LICENSE). The license does not cover the games or any material owned by others. See [THIRD_PARTY.md](THIRD_PARTY.md).
