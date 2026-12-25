@@ -40,7 +40,7 @@ namespace Samurai {
         internal readonly Dictionary<string,string> Values = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
         internal string[] Lines;
         internal Encoding Encoding;
-        internal static readonly string[] Keys = {"INTERNAL_RESOLUTION","ASPECT","HUD_4_3","BUTTONS","ANTIALIASING","SOUND","AUTO_IMPORT","HD_TEXTURES","FULLSCREEN"};
+        internal static readonly string[] Keys = {"INTERNAL_RESOLUTION","ASPECT","HUD_4_3","BUTTONS","ANTIALIASING","SOUND","AUTO_IMPORT","HD_TEXTURES","FULLSCREEN","FIRST_CONTROLLER_PLAYER","KEYBOARD_PLAYER"};
         internal Ini(string path) {
             Encoding=new UTF8Encoding(false);
             string text=Resources.Text("default.ini");
@@ -55,6 +55,8 @@ namespace Samurai {
             Lines=Regex.Split(text.TrimEnd('\r','\n'),"\r\n|\n|\r");
             foreach(string line in Regex.Split(Resources.Text("default.ini"),"\r\n|\n")) Parse(line);
             foreach(string line in Lines) Parse(line);
+            if(Values["FIRST_CONTROLLER_PLAYER"]!="1"&&Values["FIRST_CONTROLLER_PLAYER"]!="2")Values["FIRST_CONTROLLER_PLAYER"]="1";
+            if(!new[]{"0","1","2"}.Contains(Values["KEYBOARD_PLAYER"]))Values["KEYBOARD_PLAYER"]="1";
         }
         void Parse(string line) {
             var m=Regex.Match(line,@"^\s*([^;#=\s]+)\s*=\s*(.*?)\s*$");
@@ -156,6 +158,8 @@ namespace Samurai {
             c.Env["PS2_SURROUND"]=ini["SOUND"]=="5.1"?"1":"0";
             c.Env["PS2_AA"]=ini["ANTIALIASING"]=="0"?"0":"1";
             c.Env["PS2_PAD_XBOX"]=ini["BUTTONS"]=="xbox"?"1":"0";
+            c.Env["PS2_FIRST_CONTROLLER_PLAYER"]=ini["FIRST_CONTROLLER_PLAYER"]=="2"?"2":"1";
+            c.Env["PS2_KEYBOARD_PLAYER"]=new[]{"0","1","2"}.Contains(ini["KEYBOARD_PLAYER"])?ini["KEYBOARD_PLAYER"]:"1";
             c.Env["PS2_SCALE"]=ini["ANTIALIASING"]=="2"?"4":ini["INTERNAL_RESOLUTION"];
             c.Env["PS2_HUD_43"]=ini["HUD_4_3"]; c.Env["PS2_HUD_BG"]=ini["HUD_4_3"]=="0"?"0":"1";
             c.Env["PS2_DIRECT_PICTURE"]="1"; c.Env["PS2_WINDOW_TITLE"]=title; c.Env["PS2_TEX_PRELOAD"]="1";

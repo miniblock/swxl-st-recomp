@@ -54,7 +54,7 @@ namespace Samurai {
             Grid.SetRow(bottom,2);layout.Children.Add(bottom);
             var bottomGrid=new Grid();bottomGrid.RowDefinitions.Add(new RowDefinition{Height=new GridLength(61)});bottomGrid.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});bottom.Child=bottomGrid;
             footer=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(30,9,0,5)};bottomGrid.Children.Add(footer);
-            string hint=page=="settings"?"↑ ↓  choose     ← →  adjust     Enter / A  change     Esc / B  back":
+            string hint=page=="settings"||page=="controls"?"↑ ↓  choose     ← →  adjust     Enter / A  change     Esc / B  back":
                 page=="main"?"↑ ↓  choose     Enter / A  play     X  settings     Y  add discs     Esc / B  exit":
                 "Enter / A  select     Tab / ↑ ↓  move     Esc / B  back";
             var help=Serif(hint,15);help.Margin=new Thickness(44,0,16,0);help.VerticalAlignment=VerticalAlignment.Center;help.Foreground=muted;Grid.SetRow(help,1);bottomGrid.Children.Add(help);
@@ -68,15 +68,17 @@ namespace Samurai {
             body.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});
             body.Children.Add(new System.Windows.Controls.Image{Source=Image("logo.png"),Width=435,Height=110,Stretch=Stretch.Uniform,HorizontalAlignment=HorizontalAlignment.Left});
             var games=new StackPanel{Width=664,HorizontalAlignment=HorizontalAlignment.Left,Margin=new Thickness(0,12,0,0)};Grid.SetRow(games,1);body.Children.Add(games);
-            string[] ids={"xl","sw1","purgatory"},titles={"Xtreme Legends","Samurai Warriors","Purgatory Castle"},details={"The complete Xtreme Legends experience.","The original battles. The original legends.","An endless ascent with Yukimura Sanada."};
+            string[] ids={"xl","sw1","purgatory"},titles={"Complete version","Samurai Warriors","Purgatory Castle"},details={"The complete SW + XL experience.","The original battles. The original legends.","An endless ascent with Japan's mightiest warriors."};
             for(int i=0;i<ids.Length;i++) {
                 string game=ids[i],reason=Reason(game);
-                var b=Button("",()=>{selected=game;MainView();});b.Height=102;b.Margin=new Thickness(0,0,0,5);b.HorizontalContentAlignment=HorizontalAlignment.Stretch;b.Padding=new Thickness(24,10,14,10);
+                var b=Button("",async()=>{selected=game;await Play(game);});b.Height=game=="purgatory"?126:102;b.Margin=new Thickness(0,0,0,5);b.HorizontalContentAlignment=HorizontalAlignment.Stretch;b.Padding=new Thickness(24,8,14,8);
                 b.Style=(Style)Resources["MenuRow"];b.Tag=selected==game?"selected":null;
                 var text=new StackPanel{VerticalAlignment=VerticalAlignment.Center};
                 text.Children.Add(Serif(titles[i],33));
-                var detail=Text(reason??(game=="purgatory"?Record():null)??details[i],15,reason==null?white:new SolidColorBrush(Color.FromRgb(234,197,144)));
-                detail.Margin=new Thickness(0,7,0,0);text.Children.Add(detail);b.Content=text;
+                var detail=Text(reason??details[i],15,reason==null?white:new SolidColorBrush(Color.FromRgb(234,197,144)));
+                detail.Margin=new Thickness(0,7,0,0);text.Children.Add(detail);
+                if(game=="purgatory"){var record=Text(Record()??"No record yet.",14,gold);record.Margin=new Thickness(0,4,0,0);text.Children.Add(record);}
+                b.Content=text;
                 if(reason!=null)b.Opacity=.65;
                 b.MouseEnter+=(s,e)=>{if(selected!=game){selected=game;MainView();}}; // Tab chooses too, so only one option is ever lit.
                 int row=i;b.GotKeyboardFocus+=(s,e)=>{if(selected!=game)Dispatcher.BeginInvoke(new Action(()=>{if(view!="main"||selected==game)return;selected=game;MainView();mainRows[row].Focus();}));};mainRows[i]=b;
@@ -91,8 +93,9 @@ namespace Samurai {
         }
         readonly List<Button> settingButtons=new List<Button>();
         readonly List<TextBlock> settingValues=new List<TextBlock>();
-        Setting[] settings;int settingIndex;TextBlock settingsHelp;
+        Setting[] settings;int settingIndex;TextBlock settingsHelp,controlSummary;
         void DrawSettings() {
+            controlSummary=null;
             Frame("SETTINGS","Changes apply next time you play","settings");
             settings=new[]{
                 new Setting("INTERNAL_RESOLUTION","Internal Resolution","Choose 3D detail. 2× is recommended; lower it if the game runs slowly.",new[]{"1","2","3","4"},new[]{"1× · Original","2× · Recommended","3× · Sharp","4× · Highest"}),
@@ -105,6 +108,30 @@ namespace Samurai {
                 new Setting("HD_TEXTURES","Enhanced Textures","Use the high-detail textures of the HD Texture Pack.",new[]{"0","1"},new[]{"Off","On"}),
                 new Setting("FULLSCREEN","Fullscreen","Start in full screen. F11 switches between window and full screen while playing.",new[]{"0","1"},new[]{"Off","On"})
             };
+            DrawSettingRows();
+            footer.Children.Add(Button("Save",()=>{SaveSettings();MainView();}));
+            footer.Children.Add(Button("Recommended",RecommendSettings));
+            footer.Children.Add(Button("Controls",()=>{settingIndex=0;DrawControls();}));
+            footer.Children.Add(Button("Back",()=>{ini=new Ini(Path.Combine(root,"config.ini"));MainView();}));
+        }
+        void DrawControls() {
+            Frame("CONTROLS","Changes apply next time you play","controls");
+            settings=new[]{
+                new Setting("FIRST_CONTROLLER_PLAYER","Player 1 Controller","Changing either player swaps the controllers. One controller is never shared by both players.",new[]{"1","2"},new[]{"Controller 1","Controller 2"}),
+                new Setting("FIRST_CONTROLLER_PLAYER","Player 2 Controller","Controller numbers follow the order detected by the game. Connect your main controller before starting.",new[]{"2","1"},new[]{"Controller 1","Controller 2"}),
+                new Setting("KEYBOARD_PLAYER","Keyboard & Mouse","Choose which player uses the keyboard and mouse. A controller assigned to that player also keeps working.",new[]{"1","2","0"},new[]{"Player 1","Player 2","Off"})
+            };
+            controlSummary=null;
+            var panel=DrawSettingRows();
+            controlSummary=Text("",22,gold);controlSummary.Margin=new Thickness(23,26,23,0);panel.Children.Add(controlSummary);
+            var help=Text("Controller 1 is the first controller detected; Controller 2 is the next.\nFor controller + keyboard co-op, assign them to different players.\nChange keyboard bindings while playing: F1 → Change keys.\nSave here or in Settings. Back returns to Settings without saving.",16,white);
+            help.Margin=new Thickness(23,24,23,0);panel.Children.Add(help);RefreshSettings();
+            footer.Children.Add(Button("Save",()=>{SaveSettings();DrawSettings();}));
+            footer.Children.Add(Button("Defaults",()=>{ini["FIRST_CONTROLLER_PLAYER"]="1";ini["KEYBOARD_PLAYER"]="1";RefreshSettings();}));
+            footer.Children.Add(Button("Back",DrawSettings));
+        }
+        StackPanel DrawSettingRows() {
+            settingIndex=Math.Max(0,Math.Min(settingIndex,settings.Length-1));
             settingButtons.Clear();settingValues.Clear();
             var panel=new StackPanel();body.Children.Add(panel);
             for(int i=0;i<settings.Length;i++) {
@@ -123,13 +150,11 @@ namespace Samurai {
                 settingButtons.Add(b);settingValues.Add(value);panel.Children.Add(b);
             }
             settingsHelp=Text("",14,white);settingsHelp.Margin=new Thickness(23,14,20,0);panel.Children.Add(settingsHelp);RefreshSettings();
-            footer.Children.Add(Button("Save",()=>{SaveSettings();MainView();}));
-            footer.Children.Add(Button("Recommended",RecommendSettings));
-            footer.Children.Add(Button("Back",()=>{ini=new Ini(Path.Combine(root,"config.ini"));MainView();}));
+            return panel;
         }
         void RecommendSettings() {
             var defaults=new Ini("");
-            foreach(string key in Ini.Keys)ini[key]=defaults[key];
+            foreach(var setting in settings)ini[setting.Key]=defaults[setting.Key];
             DrawSettings();
         }
         void RefreshSettings() {
@@ -140,6 +165,11 @@ namespace Samurai {
                 settingButtons[i].Tag=i==settingIndex?"selected":null;
             }
             settingsHelp.Text=Locked(settings[settingIndex])?"Not available yet: this needs the optional HD Texture Pack (ZIP). Choose Add Discs in the main menu to add it.":settings[settingIndex].Help;
+            if(controlSummary!=null) {
+                string keyboard=ini["KEYBOARD_PLAYER"];
+                controlSummary.Text="Player 1: Controller "+(ini["FIRST_CONTROLLER_PLAYER"]=="2"?"2":"1")+(keyboard=="1"?" + Keyboard & Mouse":"")+
+                    "\nPlayer 2: Controller "+(ini["FIRST_CONTROLLER_PLAYER"]=="2"?"1":"2")+(keyboard=="2"?" + Keyboard & Mouse":"");
+            }
         }
         bool HdReady { get { return capture?captureHd:HdPack.Installed(root); } }
         bool Locked(Setting s) { return s.Key=="HD_TEXTURES"&&!HdReady; }
@@ -149,7 +179,15 @@ namespace Samurai {
             ini[option.Key]=option.Values[(selected+step+option.Values.Length)%option.Values.Length];RefreshSettings();
         }
         bool SettingsKey(Key key) {
-            if(key==Key.Up||key==Key.Down){settingIndex=(settingIndex+(key==Key.Up?settings.Length-1:1))%settings.Length;RefreshSettings();settingButtons[settingIndex].Focus();return true;}
+            var focused=Keyboard.FocusedElement as Button;
+            int foot=focused==null?-1:footer.Children.IndexOf(focused);
+            if(key==Key.Up||key==Key.Down) {
+                if(foot>=0)settingIndex=key==Key.Up?settings.Length-1:0;
+                else if(key==Key.Up&&settingIndex==0||key==Key.Down&&settingIndex==settings.Length-1){((Button)footer.Children[0]).Focus();return true;}
+                else settingIndex+=key==Key.Up?-1:1;
+                RefreshSettings();settingButtons[settingIndex].Focus();return true;
+            }
+            if(foot>=0&&(key==Key.Left||key==Key.Right)){((Button)footer.Children[(foot+(key==Key.Left?footer.Children.Count-1:1))%footer.Children.Count]).Focus();return true;}
             if(key==Key.Left||key==Key.Right){CycleSetting(settingIndex,key==Key.Left?-1:1);return true;}
             if(key==Key.Enter&&settingButtons.Contains(Keyboard.FocusedElement as Button)){CycleSetting(settingIndex,1);return true;}return false;
         }
@@ -159,7 +197,7 @@ namespace Samurai {
             panel.Children.Add(new System.Windows.Controls.Image{Source=Image("logo.png"),Width=500,Height=132,Stretch=Stretch.Uniform,HorizontalAlignment=HorizontalAlignment.Left});
             var title=Serif("Your battlefield awaits.",34);title.Margin=new Thickness(16,12,0,12);panel.Children.Add(title);
             var intro=Text("Three adventures. One collection. Bring your own USA disc images (ISO) — Setup takes care of the rest.",17,white);intro.Margin=new Thickness(18,0,20,14);panel.Children.Add(intro);
-            foreach(string[] game in new[]{new[]{"Xtreme Legends","More warriors, more battles, more ways to play."},new[]{"Samurai Warriors","The original stories of Japan's legendary warriors."},new[]{"Purgatory Castle","An endless tower. One warrior. Your next record."}}) {
+            foreach(string[] game in new[]{new[]{"Complete version","The complete SW + XL experience."},new[]{"Samurai Warriors","The original stories of Japan's legendary warriors."},new[]{"Purgatory Castle","An endless ascent with Japan's mightiest warriors."}}) {
                 var row=new StackPanel{Margin=new Thickness(18,4,0,5)};row.Children.Add(Serif(game[0],25));row.Children.Add(Text(game[1],14,white));panel.Children.Add(row);
             }
             var note=Text("No administrator password. Existing saves are kept safe.",14,muted);note.Margin=new Thickness(18,12,0,0);panel.Children.Add(note);body.Children.Add(panel);
@@ -207,7 +245,7 @@ namespace Samurai {
             var banner=new DockPanel{Margin=new Thickness(17,5,0,18)};
             var icon=new System.Windows.Controls.Image{Source=Image("samurai.png"),Width=87,Height=87,Margin=new Thickness(0,0,24,0)};DockPanel.SetDock(icon,Dock.Left);banner.Children.Add(icon);
             var title=new StackPanel{VerticalAlignment=VerticalAlignment.Center};title.Children.Add(Serif("Ready for battle.",39));title.Children.Add(Text("Your collection. Your next legend.",18,white));banner.Children.Add(title);panel.Children.Add(banner);
-            foreach(string[] g in new[]{new[]{"Xtreme Legends","The complete Xtreme Legends experience."},new[]{"Samurai Warriors","Original stories, characters and battles."},new[]{"Purgatory Castle","Chase a new record with Yukimura Sanada."}}) {
+            foreach(string[] g in new[]{new[]{"Complete version","The complete SW + XL experience."},new[]{"Samurai Warriors","Original stories, characters and battles."},new[]{"Purgatory Castle","An endless ascent with Japan's mightiest warriors."}}) {
                 var row=new StackPanel{Margin=packProblem==null?new Thickness(22,5,0,10):new Thickness(22,2,0,5)};row.Children.Add(Serif(g[0],26));row.Children.Add(Text(g[1],15,muted));panel.Children.Add(row);
             }
             var location=Text("Open Samurai Warriors from your desktop or Start menu.",16,white);location.Margin=new Thickness(22,10,0,7);panel.Children.Add(location);

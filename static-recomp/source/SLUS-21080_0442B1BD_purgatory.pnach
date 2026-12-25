@@ -165,19 +165,19 @@ patch=0,EE,000FFB80,word,00000000
 patch=0,EE,000FFB84,word,dfbf0000
 patch=0,EE,000FFB88,word,03e00008
 patch=0,EE,000FFB8C,word,27bd0020
-// El cargador del arma del jugador (0x1F00B0) pasa dos veces mas por su codigo, con los rangos 5 y 6: asi WEAPON cambia el modelo al instante
+// El cargador del arma del jugador (0x1F00B0) pasa dos veces mas por su codigo, con los rangos 5 y 6: asi WEAPON cambia el modelo al instante. Para cada jugador: s2 es su ficha (0x52D680 + 0xB0 * jugador) y +0x3C su personaje
 patch=0,EE,001F0300,word,0803ff00
 patch=0,EE,001F0304,word,00000000
 patch=0,EE,000FFAF4,word,00000000
-patch=0,EE,000FFC00,word,16200011
+patch=0,EE,000FFC00,word,00000000
 patch=0,EE,000FFC04,word,00000000
 patch=0,EE,000FFC08,word,3c080010
 patch=0,EE,000FFC0C,word,8d09faf4
 patch=0,EE,000FFC10,word,29210002
 patch=0,EE,000FFC14,word,1020000c
 patch=0,EE,000FFC18,word,00000000
-patch=0,EE,000FFC1C,word,3c0a0052
-patch=0,EE,000FFC20,word,8d4a11f4
+patch=0,EE,000FFC1C,word,00000000
+patch=0,EE,000FFC20,word,964a003c
 patch=0,EE,000FFC24,word,000a5840
 patch=0,EE,000FFC28,word,016a5821
 patch=0,EE,000FFC2C,word,000b5840

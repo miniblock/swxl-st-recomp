@@ -10,6 +10,7 @@ Every bonus, curse and event in [Purgatory Castle](Purgatory-Castle.md), with th
 - Names such as ATTACK x4 refer to **damage**, not to the attack value.
 - Percentages of the same kind add up: two ATTACK +10% and one ATTACK +3% make +23%. Specials then multiply the result.
 - There is no limit to the number of upgrades. The final values stop at 4,000 life and 9,999 attack or defense.
+- With two players, upgrades are shared by the team. See [Two players](Purgatory-Castle.md#two-players).
 - Timed effects do not run while paused, and they end when you leave the floor.
 
 ## What the offerings contain
@@ -203,7 +204,7 @@ Each floor after the first has a 25% chance of an event, divided equally. Events
 | Text | Meaning |
 |---|---|
 | TOWER FLOOR | Current floor |
-| YOUR UPGRADES | Attack, Defense, Max life, Musou regen, Life per KO, weapon and specials |
+| YOUR UPGRADES / TEAM UPGRADES | Attack, Defense, Max life, Musou regen, Life per KO, weapon and specials |
 | *... here* | Only for this floor |
 | None yet | You have no upgrades |
 | ENEMIES | LIFE, ATK, DAMAGE and DEF bonuses, and the event |
@@ -240,3 +241,4 @@ Each floor after the first has a 25% chance of an event, divided equally. Events
 | Guardian defeated - 1 left | More guardians remain |
 | Guardian defeated / All guardians defeated - The gate is open | You can leave the floor |
 | You fell on floor 7 with 250 KO - NEW RECORD | End of the run |
+| GAME OVER - RETRY? | Yes starts a new run from character select. No closes the game |

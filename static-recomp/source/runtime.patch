@@ -146,10 +146,19 @@ index 8330c5d..763920f 100644
              // "ab": every write goes to the end of the file, so a line written beside the copy thread (write_direct) is never written over
              file_ = ps2::os::open(path_, "ab");
 diff --git a/host/pad_test.cpp b/host/pad_test.cpp
-index 5b02dab..d134692 100644
+index 5b02dab..3d910a3 100644
 --- a/host/pad_test.cpp
 +++ b/host/pad_test.cpp
-@@ -22,6 +22,7 @@
+@@ -6,6 +6,8 @@
+ //
+ // A real controller that is plugged in would take a port from the test's own virtual ones; PS2_PAD_NO_HARDWARE=1 keeps it out
+ // (host/window.cpp), and the test then uses ports 1-4 as it likes. The multitap part turns PS2_MULTITAP on by itself.
++// --assignment checks PS2_FIRST_CONTROLLER_PLAYER=1|2 and PS2_KEYBOARD_PLAYER=0|1|2
++// in a fresh process, including Start, movement, keyboard routing, rumble and reconnection.
+ //
+ // It prints every check and ends with "pad test: N checks, M failed"; the exit code is 1 when one failed.
+ 
+@@ -22,6 +24,7 @@
  #include <cstdarg>
  #include <cstdint>
  #include <cstdio>
@@ -157,7 +166,78 @@ index 5b02dab..d134692 100644
  #include <string>
  #include <tuple>
  #include <utility>
-@@ -205,7 +206,11 @@ int main() {
+@@ -170,7 +173,56 @@ constexpr Expect kButtons[] = {
+ 
+ }
+ 
+-int main() {
++// Run in a fresh process for each assignment: the host reads its startup settings once.
++int assignment_checks() {
++    const std::string first = ps2::os::env("PS2_FIRST_CONTROLLER_PLAYER"), keyboard = ps2::os::env("PS2_KEYBOARD_PLAYER");
++    const int pad_port = first == "2" ? 1 : 0, key_port = keyboard == "0" ? -1 : keyboard == "2" ? 1 : 0;
++    std::printf("assignment: controller 1 -> player %d, keyboard -> %d (0 = off)\n", pad_port + 1, key_port + 1);
++    for (int p = 0; p < 2; ++p)
++        check(exchange(p, {1, 0x42, 0, 0, 0})[1] == (p == key_port ? 0x41 : 0xFF), "before controllers: only the keyboard's port %d is connected", p + 1);
++    plug(0); pump();
++    check(exchange(pad_port, {1, 0x42, 0, 0, 0})[1] == 0x41, "a single controller connects its assigned player");
++    plug(1); pump();
++    set_up_pad(0); set_up_pad(1);
++    button(0, SDL_CONTROLLER_BUTTON_START, true);
++    check(buttons(poll_state(pad_port)) == (1u << 3) && buttons(poll_state(1 - pad_port)) == 0, "controller 1 Start reaches only its assigned player");
++    button(0, SDL_CONTROLLER_BUTTON_START, false);
++    axis(0, SDL_CONTROLLER_AXIS_LEFTX, -32768);
++    check(poll_state(pad_port)[7] == 0 && poll_state(1 - pad_port)[7] == 0x80, "controller 1 stick follows its assignment");
++    axis(0, SDL_CONTROLLER_AXIS_LEFTX, 0);
++    button(1, SDL_CONTROLLER_BUTTON_B, true);
++    check(buttons(poll_state(1 - pad_port)) == (1u << 13) && buttons(poll_state(pad_port)) == 0, "controller 2 reaches the other player only");
++    button(1, SDL_CONTROLLER_BUTTON_B, false);
++    for (int n = 0; n < 2; ++n) {
++        const int port = n == 0 ? pad_port : 1 - pad_port;
++        poll_state(port, 1, 0xC0); pump();
++        check(g_virtual[n].low > 0 && g_virtual[n].high == 0xFFFF && g_virtual[1 - n].low == 0, "player %d rumble reaches its physical controller only", port + 1);
++        poll_state(port, 0, 0); pump();
++    }
++    // SDL owns a mutable keyboard-state array. Set test-only entries directly; no system-wide key injection.
++    Uint8 *keys = const_cast<Uint8 *>(SDL_GetKeyboardState(nullptr));
++    const Uint8 old_space = keys[SDL_SCANCODE_SPACE], old_w = keys[SDL_SCANCODE_W], old_esc = keys[SDL_SCANCODE_ESCAPE];
++    keys[SDL_SCANCODE_SPACE] = keys[SDL_SCANCODE_W] = keys[SDL_SCANCODE_ESCAPE] = SDL_PRESSED;
++    pump();
++    for (int p = 0; p < 2; ++p) {
++        const auto a = poll_state(p);
++        check(buttons(a) == (p == key_port ? (1u << 14) | (1u << 3) : 0) && a[8] == (p == key_port ? 0 : 0x80),
++              "keyboard confirm, Start and movement reach only selected player %d (or neither when off)", p + 1);
++    }
++    keys[SDL_SCANCODE_SPACE] = old_space; keys[SDL_SCANCODE_W] = old_w; keys[SDL_SCANCODE_ESCAPE] = old_esc;
++    pump();
++    unplug(0); unplug(1); pump();
++    for (int p = 0; p < 2; ++p)
++        check(exchange(p, {1, 0x42, 0, 0, 0})[1] == (p == key_port ? 0x79 : 0xFF), "unplugging both controllers preserves only keyboard port %d", p + 1);
++    plug(0); pump(); set_up_pad(pad_port);
++    button(0, SDL_CONTROLLER_BUTTON_A, true);
++    check(buttons(poll_state(pad_port)) == (1u << 14), "reconnected controller keeps the same player assignment");
++    button(0, SDL_CONTROLLER_BUTTON_A, false);
++    unplug(0); pump();
++    return g_failed ? 1 : 0;
++}
++
++int main(int argc, char **argv) {
+     std::setvbuf(stdout, nullptr, _IONBF, 0);
+     SDL_SetMainReady();
+     if (SDL_Init(SDL_INIT_GAMECONTROLLER) != 0) {
+@@ -184,6 +236,12 @@ int main() {
+         std::printf("note: a real controller is connected (%s); the checks below assume it is idle\n", SDL_JoystickNameForIndex(i));
+     ps2::iop::sio2::reset();
+     pump();
++    if (argc == 2 && std::string(argv[1]) == "--assignment") {
++        const int result = assignment_checks();
++        std::printf("pad assignment test: %d checks, %d failed\n", g_checks, g_failed);
++        SDL_Quit();
++        return result;
++    }
+ 
+     std::printf("port 1 with no controller (the keyboard drives it)\n");
+     {
+@@ -205,7 +263,11 @@ int main() {
      }
  
      std::printf("each button\n");
@@ -170,7 +250,18 @@ index 5b02dab..d134692 100644
          button(0, e.sdl, true);
          // the window holds Select back for 300 ms (the quick menu is Select, then Start), then gives it to the game
          if (e.sdl == SDL_CONTROLLER_BUTTON_BACK) {
-@@ -243,11 +248,11 @@ int main() {
+@@ -233,21 +295,19 @@ int main() {
+     check(buttons(poll_state(0)) == 0, "Guide/Xbox/PS button: no PS2 button (it has none; it opens the quick menu)");
+     button(0, SDL_CONTROLLER_BUTTON_GUIDE, false);
+     button(0, SDL_CONTROLLER_BUTTON_A, true);
+-    check(buttons(poll_state(0)) == 0, "quick menu open: the game gets no button");
++    check(buttons(poll_state(0)) == 0, "A chooses Resume: the confirming button does not reach the game");
+     button(0, SDL_CONTROLLER_BUTTON_A, false);
+-    button(0, SDL_CONTROLLER_BUTTON_GUIDE, true);
+-    button(0, SDL_CONTROLLER_BUTTON_GUIDE, false);
+ 
+     std::printf("triggers (L2, R2) with pressure\n");
+     for (const auto &[sdl, name, bit, index] : {std::tuple{SDL_CONTROLLER_AXIS_TRIGGERLEFT, "LT -> L2", 8, 19}, std::tuple{SDL_CONTROLLER_AXIS_TRIGGERRIGHT, "RT -> R2", 9, 20}}) {
          for (const int value : {1000, 8192, 16384, 32767}) {
              trigger(0, sdl, value);
              const auto a = poll_state(0);
@@ -188,10 +279,10 @@ index 5b02dab..d134692 100644
          trigger(0, sdl, 0);
          check(buttons(poll_state(0)) == 0, "%s released", name);
 diff --git a/host/quickmenu.cpp b/host/quickmenu.cpp
-index dd2fdf1..5aa963d 100644
+index dd2fdf1..9d8a8df 100644
 --- a/host/quickmenu.cpp
 +++ b/host/quickmenu.cpp
-@@ -1,409 +1,316 @@
+@@ -1,409 +1,341 @@
  #include "quickmenu.hpp"
 +#include "quickmenu_atlas.hpp"
  
@@ -370,15 +461,7 @@ index dd2fdf1..5aa963d 100644
 +            out |= v << shift;
 +        }
 +        dst = out;
-     }
--    // one letter is 5 x 8 pixels of the font, each `s` x `s` screen pixels; a letter is 6 font pixels wide with its gap
--    void text(int x, int y, int s, const std::string &line, std::uint32_t color) {
--        for (unsigned char c : line) {
--            const char *glyph = kFont[(c >= 32 && c <= 126 ? c : '?') - 32];
--            for (int row = 0; row < 8; ++row)
--                for (int col = 0; col < 5; ++col)
--                    if (glyph[row * 6 + col] == '#') fill(x + col * s, y + row * s, s, s, color);
--            x += 6 * s;
++    }
 +    void box(float x, float y, float w, float h, std::uint32_t col) {
 +        const int x0 = ox + std::lround(x*s), y0 = oy + std::lround(y*s);
 +        const int x1 = ox + std::lround((x+w)*s), y1 = oy + std::lround((y+h)*s);
@@ -394,8 +477,8 @@ index dd2fdf1..5aa963d 100644
 +            const float taper = std::clamp((1-x)*3.2f - float(noise)*.0015f, 0.f, 1.f);
 +            const int a = int(225 * taper * std::clamp(edge*13 - (noise%7)*.035f, 0.f, 1.f));
 +            pixel(x0+i, y0+j, rgba(24 + int(25*edge), 61 + int(65*edge), 138 + int(85*edge), a));
-         }
-     }
++        }
++    }
 +    void text(float x, float y, float size, const std::string &line, std::uint32_t color = kText, float max_w = 900, bool right = false) {
 +        if (line.empty()) return;
 +        size *= std::min(1.f, max_w / std::max(1.f, text_width(line, size)));
@@ -438,13 +521,21 @@ index dd2fdf1..5aa963d 100644
 +            }
 +            pen += g.advance*scale;
 +        }
-+    }
+     }
+-    // one letter is 5 x 8 pixels of the font, each `s` x `s` screen pixels; a letter is 6 font pixels wide with its gap
+-    void text(int x, int y, int s, const std::string &line, std::uint32_t color) {
+-        for (unsigned char c : line) {
+-            const char *glyph = kFont[(c >= 32 && c <= 126 ? c : '?') - 32];
+-            for (int row = 0; row < 8; ++row)
+-                for (int col = 0; col < 5; ++col)
+-                    if (glyph[row * 6 + col] == '#') fill(x + col * s, y + row * s, s, s, color);
+-            x += 6 * s;
 +    void frame(const std::string &title) {
 +        box(0,0,1000,700,rgba(8,10,11,122));
 +        for (int y=0; y<72; ++y) {
 +            const int a = 115 + (y*37%19);
 +            box(0,float(y),1000,1,rgba(68,72,24,a));
-+        }
+         }
 +        box(0,0,1000,1,rgba(240,236,211,180));
 +        box(0,72,1000,1,rgba(245,242,220,210));
 +        box(0,77,1000,1,rgba(245,242,220,55));
@@ -453,7 +544,7 @@ index dd2fdf1..5aa963d 100644
 +        box(0,639,1000,1,rgba(245,242,220,50));
 +        for (int y=682; y<700; ++y) box(0,float(y),1000,1,rgba(61,65,21,100+y%7*10));
 +        box(0,699,1000,1,rgba(245,242,220,150));
-+    }
+     }
  };
 -
 -std::string entry_text(int i, const Values &v, bool quit_armed) {
@@ -516,12 +607,13 @@ index dd2fdf1..5aa963d 100644
      default: return "";
      }
  }
--
--}  // namespace
 +} // namespace
  
- int Menu::count() const { return page_ == Page::keys ? key_rows_ + 2 : kEntries; }
+-}  // namespace
 -
+-int Menu::count() const { return page_ == Page::keys ? key_rows_ + 2 : kEntries; }
+-
++int Menu::count() const { return page_ == Page::keys ? key_rows_ + 2 : page_ == Page::over ? 2 : kEntries; }
  void Menu::fit() {
      const int shown = std::min(key_rows_, kVisibleRows);
      if (selected_ < key_rows_) {
@@ -551,6 +643,9 @@ index dd2fdf1..5aa963d 100644
 -    top_ = 0;
 -    selected_ = 0;  // always starts on Resume, so a second press of the key that opened it gives the game back
 +    open_ = true; quit_armed_ = false; page_ = Page::main; capturing_ = false; defaults_armed_ = false; top_ = 0; selected_ = 0;
++}
++void Menu::open_game_over(const std::string &text) {
++    open(); page_ = Page::over; over_text_ = text;
  }
 -
  void Menu::move(int delta) {
@@ -585,6 +680,7 @@ index dd2fdf1..5aa963d 100644
 +        back(); return Command::none;
      }
 -    const Command c = kCommands[selected_];
++    if (page_ == Page::over) return selected_ ? Command::give_up : Command::retry;
 +    const auto c = kCommands[selected_];
      if (c == Command::change_keys) {
 -        main_selected_ = selected_;
@@ -605,12 +701,13 @@ index dd2fdf1..5aa963d 100644
  }
 -
  Command Menu::side() const {
-     if (page_ == Page::keys) return Command::none;
+-    if (page_ == Page::keys) return Command::none;
 -    const Command c = kCommands[selected_];
 -    return c == Command::look || c == Command::scale || c == Command::sharp_2d || c == Command::overscan || c == Command::widescreen ||
 -                   c == Command::fullscreen
 -               ? c
 -               : Command::none;
++    if (page_ != Page::main) return Command::none;
 +    const auto c = kCommands[selected_];
 +    return c == Command::look || c == Command::scale || c == Command::sharp_2d || c == Command::overscan ||
 +           c == Command::widescreen || c == Command::fullscreen ? c : Command::none;
@@ -636,7 +733,7 @@ index dd2fdf1..5aa963d 100644
 -    return true;
 +        if (y >= rows_y_ && y < rows_y_+keys_shown_*entry_h_) now = top_+(y-rows_y_)/entry_h_;
 +        else if (y >= footer_y_ && y < footer_y_+2*entry_h_) now = key_rows_+(y-footer_y_)/entry_h_;
-+    } else if (y >= entry_y_ && y < entry_y_+kEntries*entry_h_) now = (y-entry_y_)/entry_h_;
++    } else if (y >= entry_y_ && y < entry_y_+count()*entry_h_) now = (y-entry_y_)/entry_h_;
 +    if (now < 0) return false;
 +    if (now != selected_) quit_armed_ = defaults_armed_ = false;
 +    selected_ = now; return true;
@@ -736,7 +833,34 @@ index dd2fdf1..5aa963d 100644
 -    if (page_ == Page::keys) {
 -        draw_keys(window_width, window_height, values, out);
 -        return;
++void Menu::draw_game_over(int w, int h, Picture &out) {
++    auto c = canvas(w,h,out);
++    std::fill(out.rgba.begin(), out.rgba.end(), rgba(0,0,0,236));
++    const auto middle = [&](float y, float size, const std::string &line, std::uint32_t color) { c.text(500-text_width(line,size)/2,y,size,line,color,1000); };
++    middle(105,96,"GAME OVER",rgba(196,44,34));
++    float y = 262;
++    for (std::size_t at = 0; at <= over_text_.size();) {
++        const auto end = std::min(over_text_.find('\n',at),over_text_.size());
++        middle(y,30,over_text_.substr(at,end-at),at ? kGold : kText);
++        y += 44; at = end+1;
++    }
++    middle(408,40,"RETRY?",kText);
++    entry_w_ = int(300*c.s); entry_x_ = c.ox+int(350*c.s); entry_h_ = std::max(1,int(54*c.s)); entry_y_ = c.oy+int(474*c.s);
++    for (int i=0; i<2; ++i) {
++        const float top = (entry_y_+i*entry_h_-c.oy)/c.s;
++        if (i == selected_) c.box(350,top+2,300,50,rgba(38,92,180,215));
++        middle(top+8,34,i ? "No" : "Yes",i == selected_ ? kText : kDim);
+     }
+-    static const std::string kTitleText = "Quick menu - the game waits", kHint = "Enter / Cross: OK     F1 / Esc / Circle: back";
+-    std::string lines[kEntries];
+-    std::size_t chars = std::max(kTitleText.size(), kHint.size());
+-    for (int i = 0; i < kEntries; ++i) {
+-        lines[i] = entry_text(i, values, quit_armed_);
+-        chars = std::max(chars, lines[i].size() + 5);  // room for the dim key at the right end
++    middle(610,21,selected_ ? "Close the game." : "Go back to the character selection.",kDim);
++}
 +void Menu::draw(int w, int h, const Values &v, Picture &out) {
++    if (page_ == Page::over) { draw_game_over(w,h,out); return; }
 +    if (page_ == Page::keys) { draw_keys(w,h,v,out); return; }
 +    auto c = canvas(w,h,out);
 +    c.frame("PAUSE MENU");
@@ -748,27 +872,6 @@ index dd2fdf1..5aa963d 100644
 +        if (i == selected_) c.brush(y,44);
 +        c.text(43,y+6,29,label(kCommands[i]),kText,465);
 +        c.text(952,y+8,26,value(kCommands[i],v),i == selected_ ? kText : kDim,425,true);
-     }
--    static const std::string kTitleText = "Quick menu - the game waits", kHint = "Enter / Cross: OK     F1 / Esc / Circle: back";
--    std::string lines[kEntries];
--    std::size_t chars = std::max(kTitleText.size(), kHint.size());
--    for (int i = 0; i < kEntries; ++i) {
--        lines[i] = entry_text(i, values, quit_armed_);
--        chars = std::max(chars, lines[i].size() + 5);  // room for the dim key at the right end
-+    std::string hint;
-+    switch (kCommands[selected_]) {
-+    case Command::resume: hint = "Return to the game without changing anything."; break;
-+    case Command::look: hint = "Choose how the picture is smoothed. Shortcut: F2."; break;
-+    case Command::scale: hint = "Higher resolution adds detail but needs a faster graphics card."; break;
-+    case Command::sharp_2d: hint = v.sharp_locked ? "This option was fixed when the game started." :
-+        v.sharp_now != v.sharp_next ? "This change takes effect the next time you start the game." : "Adjust the sharpness of in-game text, icons and menus."; break;
-+    case Command::overscan: hint = "Trim unwanted lines around the edges of the picture."; break;
-+    case Command::widescreen: hint = v.widescreen_built ? "This version of the game is already set up for 16:9." : "Choose widescreen or the original screen shape."; break;
-+    case Command::fullscreen: hint = "Switch between a window and fullscreen. Shortcut: F11."; break;
-+    case Command::keys: hint = "View controller buttons and their assigned keys."; break;
-+    case Command::change_keys: hint = "Assign a key or mouse button to each controller button."; break;
-+    case Command::quit: hint = quit_armed_ ? "Quit the game?  Confirm again to quit." : "Close the game. Save your progress from the game's own menu."; break;
-+    default: break;
      }
 -    // everything in font pixels first; one font pixel is `s` window pixels, as big as fits in about 80 % of the window
 -    const int pad = 8, bar_h = 14, bar_pad = 5;
@@ -802,7 +905,21 @@ index dd2fdf1..5aa963d 100644
 -        const std::string key = kKeys[i];
 -        c.text(out.width - (pad + bar_pad) * s - static_cast<int>(key.size()) * 6 * s + s, y + 3 * s, s, key, lit ? kBarDim : kDim);
 -        y += bar_h * s;
--    }
++    std::string hint;
++    switch (kCommands[selected_]) {
++    case Command::resume: hint = "Return to the game without changing anything."; break;
++    case Command::look: hint = "Choose how the picture is smoothed. Shortcut: F2."; break;
++    case Command::scale: hint = "Higher resolution adds detail but needs a faster graphics card."; break;
++    case Command::sharp_2d: hint = v.sharp_locked ? "This option was fixed when the game started." :
++        v.sharp_now != v.sharp_next ? "This change takes effect the next time you start the game." : "Adjust the sharpness of in-game text, icons and menus."; break;
++    case Command::overscan: hint = "Trim unwanted lines around the edges of the picture."; break;
++    case Command::widescreen: hint = v.widescreen_built ? "This version of the game is already set up for 16:9." : "Choose widescreen or the original screen shape."; break;
++    case Command::fullscreen: hint = "Switch between a window and fullscreen. Shortcut: F11."; break;
++    case Command::keys: hint = "View controller buttons and their assigned keys."; break;
++    case Command::change_keys: hint = "Assign a key or mouse button to each controller button."; break;
++    case Command::quit: hint = quit_armed_ ? "Quit the game?  Confirm again to quit." : "Close the game. Save your progress from the game's own menu."; break;
++    default: break;
+     }
 -    y += 5 * s;
 -    c.fill(pad * s, y, out.width - 2 * pad * s, std::max(1, s / 2), kFrame);
 -    y += 6 * s;
@@ -855,7 +972,7 @@ index dd2fdf1..5aa963d 100644
 -}  // namespace quickmenu
 +} // namespace quickmenu
 diff --git a/host/quickmenu.hpp b/host/quickmenu.hpp
-index 4bae2ad..9d70ee2 100644
+index 4bae2ad..177d17c 100644
 --- a/host/quickmenu.hpp
 +++ b/host/quickmenu.hpp
 @@ -2,7 +2,7 @@
@@ -867,7 +984,7 @@ index 4bae2ad..9d70ee2 100644
  // window lays over the game's picture: the WebGPU present pass (runtime/src/gs/gpu/overlay.hpp) or the SDL renderer. The game itself,
  // its saved pictures and its save states never see it.
  
-@@ -13,7 +13,7 @@
+@@ -13,10 +13,11 @@
  namespace quickmenu {
  
  enum class Command {
@@ -875,8 +992,22 @@ index 4bae2ad..9d70ee2 100644
 +    none, resume, look = 4, scale, sharp_2d, overscan, widescreen, fullscreen, keys, quit,  // keep existing command IDs
      change_keys,   // the main menu's entry that opens the keys page (the menu switches page by itself)
      key_edit,      // keys page: the highlighted line waits for a key (capturing() is true from now on)
-     key_defaults   // keys page: put back the default keys (asked once, like Quit)
-@@ -63,7 +63,7 @@ public:
+-    key_defaults   // keys page: put back the default keys (asked once, like Quit)
++    key_defaults,  // keys page: put back the default keys (asked once, like Quit)
++    retry, give_up // the Game Over screen (Purgatory Castle): play again, end the game
+ };
+ 
+ // What the entries show; the window fills it in before each drawing.
+@@ -49,6 +50,8 @@ class Menu {
+ public:
+     bool is_open() const { return open_; }
+     void open();
++    void open_game_over(const std::string &text);  // "GAME OVER", these lines and RETRY? Yes / No; only an answer closes it
++    bool on_game_over() const { return page_ == Page::over; }
+     void close() { open_ = false; }
+     void move(int delta);                      // up (-1) and down (+1), round at the ends
+     Command choose();                          // Enter, Cross, a click: what the highlighted entry does (Quit asks once: the first time it only arms itself)
+@@ -63,14 +66,14 @@ public:
      void stop_capture() { capturing_ = false; }
      bool back();                                         // from the keys page to the main page; false when already there              // the mouse: highlight the entry under the pointer (window pixels); false when none is
      void draw(int window_width, int window_height, const Values &values, Picture &out);
@@ -885,6 +1016,23 @@ index 4bae2ad..9d70ee2 100644
      static void draw_note(int window_width, int window_height, const std::string &text, Picture &out);
  
  private:
+     bool open_ = false;
+     int selected_ = 0;
+     bool quit_armed_ = false;  // Quit was chosen once; the next Enter ends the game, anything else takes it back
+-    enum class Page { main, keys } page_ = Page::main;
++    enum class Page { main, keys, over } page_ = Page::main;
+     int main_selected_ = 0;    // the main page's highlight while the keys page is shown
+     int key_rows_ = 0, top_ = 0;  // keys page: number of lines, first line shown
+     int keys_shown_ = 0;       // lines the last drawing showed
+@@ -79,6 +82,8 @@ private:
+     void fit();                // scrolls the keys page so that the highlighted line is shown
+     int count() const;         // lines that can be highlighted on the current page
+     void draw_keys(int window_width, int window_height, const Values &values, Picture &out);
++    void draw_game_over(int window_width, int window_height, Picture &out);
++    std::string over_text_;
+     int rows_y_ = 0, footer_y_ = 0;
+     // where the last drawing put the entries, for the mouse
+     int entry_x_ = 0, entry_y_ = 0, entry_w_ = 0, entry_h_ = 0;
 diff --git a/host/stretch.cpp b/host/stretch.cpp
 index ba8f3d2..b1d8443 100644
 --- a/host/stretch.cpp
@@ -1104,18 +1252,43 @@ index 8c10451..9de7ce8 100644
  
      mutable std::mutex stats_mutex_;
 diff --git a/host/window.cpp b/host/window.cpp
-index 419c9cc..e539e83 100644
+index 419c9cc..769163f 100644
 --- a/host/window.cpp
 +++ b/host/window.cpp
-@@ -87,6 +87,7 @@ SDL_MetalView g_metal_view = nullptr;
+@@ -87,10 +87,30 @@ SDL_MetalView g_metal_view = nullptr;
  SDL_Renderer *g_renderer = nullptr;
  SDL_Texture *g_texture = nullptr;
  SDL_AudioDeviceID g_audio = 0;
 +unsigned g_sound_channels = 2;  // samples per frame of the game's sound: 4 with the rear pair (PS2_SURROUND)
  ps2sound::SoundPipe *g_pipe = nullptr;  // the game's sound: pushed by the emulation thread, played (and stretched) by the device thread, host/stretch.hpp
- // the keyboard drives the first controller port along with the first game controller, a second one is player 2; with
- // PS2_MULTITAP=1 the first four controllers fill the first port's four multitap slots
-@@ -133,12 +134,6 @@ void apply_video_options() {
+-// the keyboard drives the first controller port along with the first game controller, a second one is player 2; with
+-// PS2_MULTITAP=1 the first four controllers fill the first port's four multitap slots
++// Pads are stored by logical player, not connection order, so buttons, sticks and rumble share the assignment.
++// PS2_MULTITAP=1 also exposes players 3 and 4, unaffected by the two-player assignment.
+ SDL_GameController *g_pads[4] = {};
++int keyboard_port() {
++    static const int port = [] {
++        const std::string value = ps2::os::env("PS2_KEYBOARD_PLAYER");
++        if (value == "0") return -1;
++        if (value == "2") return 1;
++        if (!value.empty() && value != "1") std::fprintf(stderr, "[pad] invalid PS2_KEYBOARD_PLAYER: using player 1\n");
++        return 0;
++    }();
++    return port;
++}
++// This permutation is its own inverse: connection slot -> player, or player -> connection slot.
++int controller_port(int slot) {
++    static const bool swap = [] {
++        const std::string value = ps2::os::env("PS2_FIRST_CONTROLLER_PLAYER");
++        if (!value.empty() && value != "1" && value != "2") std::fprintf(stderr, "[pad] invalid PS2_FIRST_CONTROLLER_PLAYER: using player 1\n");
++        return value == "2";
++    }();
++    return slot < 2 && swap ? 1 - slot : slot;
++}
+ // PS2_PAD_LOG=1 prints every change of what the controller ports send to the game, and every rumble request
+ bool g_pad_log = false;
+ std::uint32_t g_tex_w = 0, g_tex_h = 0;
+@@ -133,12 +153,6 @@ void apply_video_options() {
      ps2::set_video_options(static_cast<std::uint32_t>(g_look) | (static_cast<std::uint32_t>(g_overscan) << 8));
  }
  
@@ -1128,7 +1301,7 @@ index 419c9cc..e539e83 100644
  // A short tone mixed into the game's sound says that a key worked, which the title cannot do in full screen. 0 none, else the kind of
  // the message (1 saved, 2 loaded, 3 report written, 4 trouble). PS2_NO_BEEP=1 turns it off.
  std::atomic<int> g_beep_request{0};
-@@ -165,20 +160,12 @@ bool g_scale_locked = false;  // PS2_SCALE was set before the start: keys.ini do
+@@ -165,20 +179,13 @@ bool g_scale_locked = false;  // PS2_SCALE was set before the start: keys.ini do
  // The filter of upscaled 2D art (PS2_SHARP_2D: 0 soft, 1 sharp, 2 sharpest), the same way: this run's and keys.ini's for the next start.
  int g_sharp_now = 1, g_sharp_next = 1;
  bool g_sharp_locked = false;
@@ -1137,6 +1310,7 @@ index 419c9cc..e539e83 100644
 +// A short in-game notification, drawn over the picture without pausing.
  std::string g_note_text;  // not empty while the note is up
  Uint32 g_note_until = 0;
++Uint32 g_black_until = 0;  // after Retry: black until the character selection has drawn itself
  bool g_overlay_on = false;  // g_menu_picture is laid over the game's picture (the menu, or the note)
  std::uint64_t g_script_extra = 0;  // the pad script's clock goes on while the menu is open (the game's frames stand still)
  
@@ -1150,7 +1324,43 @@ index 419c9cc..e539e83 100644
  bool create_renderer() {
      g_renderer = SDL_CreateRenderer(g_window, -1, SDL_RENDERER_ACCELERATED);
      if (!g_renderer) g_renderer = SDL_CreateRenderer(g_window, -1, SDL_RENDERER_SOFTWARE);
-@@ -557,8 +544,7 @@ void edit_keys_file() {
+@@ -290,7 +297,7 @@ const char *pad_kind(SDL_GameController *pad) {
+ 
+ const char *or_unknown(const char *name) { return name ? name : "a controller"; }
+ 
+-// a new controller takes the first free port, the second one plugs in player 2; with a multitap there are four
++// A new controller takes the first free connection slot, routed to its configured player.
+ void open_pad(int device) {
+     // The pad test (host/pad_test.cpp) plugs virtual controllers in and expects them in the first ports: with PS2_PAD_NO_HARDWARE=1
+     // a real controller that is plugged in stays out, so it cannot take a port from the test's own pads.
+@@ -302,13 +309,15 @@ void open_pad(int device) {
+     const SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(device);
+     for (SDL_GameController *pad : g_pads)
+         if (pad && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad)) == id) return;
+-    for (int port = 0; port < ps2::pad_count(); ++port)
++    for (int slot = 0; slot < ps2::pad_count(); ++slot) {
++        const int port = controller_port(slot);
+         if (!g_pads[port]) {
+             g_pads[port] = SDL_GameControllerOpen(device);
+-            if (g_pads[port]) std::fprintf(stderr, "[pad] %s (%s) in port %d\n", or_unknown(SDL_GameControllerName(g_pads[port])), pad_kind(g_pads[port]), port + 1);
++            if (g_pads[port]) std::fprintf(stderr, "[pad] controller %d: %s (%s) for player %d\n", slot + 1, or_unknown(SDL_GameControllerName(g_pads[port])), pad_kind(g_pads[port]), port + 1);
+             else std::fprintf(stderr, "[pad] cannot open controller %d: %s\n", device, SDL_GetError());
+             return;
+         }
++    }
+     std::fprintf(stderr, "[pad] %s is not used: %s have a controller\n", or_unknown(SDL_GameControllerNameForIndex(device)),
+                  ps2::pad_count() == 4 ? "the four ports" : "both ports");
+ }
+@@ -497,7 +506,7 @@ void play_pad_script() {
+ 
+ void apply_mouse_mode() {
+     // a mouse that pushes a stick needs the pointer locked in the window, else it runs into the window's edge
+-    const bool want = g_window && g_keys.mouse_stick != 0 && !g_menu.is_open() && (SDL_GetWindowFlags(g_window) & SDL_WINDOW_INPUT_FOCUS);
++    const bool want = g_window && keyboard_port() >= 0 && g_keys.mouse_stick != 0 && !g_menu.is_open() && (SDL_GetWindowFlags(g_window) & SDL_WINDOW_INPUT_FOCUS);
+     if ((SDL_GetRelativeMouseMode() == SDL_TRUE) != want) SDL_SetRelativeMouseMode(want ? SDL_TRUE : SDL_FALSE);
+     g_mouse_sum_x = g_mouse_sum_y = 0;
+     g_mouse_vx = g_mouse_vy = 0.0;
+@@ -557,8 +566,7 @@ void edit_keys_file() {
  }
  #endif
  
@@ -1160,7 +1370,7 @@ index 419c9cc..e539e83 100644
  //
  // Windows and macOS: the box blocks the window thread while it is open (Windows keeps answering the window's messages inside the box;
  // the game holds: the picture stands, the sound goes quiet, and it goes on where it was when the box closes).
-@@ -572,7 +558,7 @@ void edit_keys_file() {
+@@ -572,7 +580,7 @@ void edit_keys_file() {
  #define PS2_KEY_CARD_ON_A_THREAD 1
  #endif
  
@@ -1169,7 +1379,7 @@ index 419c9cc..e539e83 100644
  
  struct KeyCard {
      std::string text;
-@@ -585,19 +571,14 @@ struct KeyCard {
+@@ -585,19 +593,14 @@ struct KeyCard {
  KeyCard &g_card = *new KeyCard;
  Uint32 g_focus_gained_ticks = 0;  // when the window last got the keyboard focus, for the log line when the card opens
  
@@ -1192,7 +1402,7 @@ index 419c9cc..e539e83 100644
  #endif
  }
  
-@@ -622,10 +603,6 @@ void show_key_card(const char *why) {
+@@ -622,10 +625,6 @@ void show_key_card(const char *why) {
      g_card.text = keymap::card_text(g_keys);
      if (!g_keys_path.empty())
          g_card.text += "\nTo change keys: \"Change keys\" in the quick menu, or edit this file (the game reads it again when you come back):\n" + g_keys_path + "\n";
@@ -1203,7 +1413,7 @@ index 419c9cc..e539e83 100644
      const Uint32 since_focus = SDL_GetTicks() - g_focus_gained_ticks;
      std::fprintf(stderr, "[keys] the key card opens (%s; the window got the keyboard focus %s)\n", why,
                   g_focus_gained_ticks && since_focus < 3000 ? (std::to_string(since_focus) + " ms before").c_str() : "more than 3 s before or never");
-@@ -639,13 +616,11 @@ void show_key_card(const char *why) {
+@@ -639,13 +638,11 @@ void show_key_card(const char *why) {
      std::thread([] {
          SDL_MessageBoxButtonData buttons[] = {
              {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT | SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, kCardClose, "Close"},
@@ -1218,7 +1428,7 @@ index 419c9cc..e539e83 100644
          box.message = g_card.text.c_str();
          box.numbuttons = static_cast<int>(std::size(buttons));
          box.buttons = buttons;
-@@ -661,8 +636,6 @@ void show_key_card(const char *why) {
+@@ -661,8 +658,6 @@ void show_key_card(const char *why) {
  #else
      SDL_MessageBoxButtonData buttons[] = {
          {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT | SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, kCardClose, "Close"},
@@ -1227,7 +1437,7 @@ index 419c9cc..e539e83 100644
  #ifdef _WIN32
          {0, kCardEdit, "Edit keys.ini"},
  #endif
-@@ -670,7 +643,7 @@ void show_key_card(const char *why) {
+@@ -670,7 +665,7 @@ void show_key_card(const char *why) {
      SDL_MessageBoxData box{};
      box.flags = SDL_MESSAGEBOX_INFORMATION;
      box.window = g_window;
@@ -1236,15 +1446,39 @@ index 419c9cc..e539e83 100644
      box.message = g_card.text.c_str();
      box.numbuttons = static_cast<int>(std::size(buttons));
      box.buttons = buttons;
-@@ -786,6 +759,7 @@ void poll_port(int port) {
+@@ -711,7 +706,7 @@ void mouse_stick_value(std::uint8_t &x, std::uint8_t &y) {
+     y = level(g_keys.mouse_invert & 2 ? -g_mouse_vy : g_mouse_vy);
+ }
+ 
+-// the keyboard and the mouse as the first controller
++// The keyboard and mouse are merged only into their assigned player's controller.
+ void read_keyboard(std::uint16_t &pressed, std::uint8_t &lx, std::uint8_t &ly, std::uint8_t &rx, std::uint8_t &ry) {
+     static const std::uint16_t kDpad[] = {kUp, kDown, kLeft, kRight};
+     const Uint8 *keys = SDL_GetKeyboardState(nullptr);
+@@ -776,16 +771,18 @@ void read_keyboard(std::uint16_t &pressed, std::uint8_t &lx, std::uint8_t &ly, s
+ }
+ 
+ void poll_port(int port) {
+-    static bool plugged[4] = {};
++    static bool plugged[4] = {true, false, false, false};  // the runtime starts with port 1 connected
+     SDL_GameController *pad = g_pads[port];
+-    if (port > 0 && plugged[port] != (pad != nullptr)) {
+-        plugged[port] = pad != nullptr;
++    const bool keyboard = port == keyboard_port(), connected = pad != nullptr || keyboard;
++    if (plugged[port] != connected) {
++        plugged[port] = connected;
+         ps2::set_pad_connected(port, plugged[port]);
+     }
+     std::uint16_t pressed = 0;
      std::uint8_t l2 = 0xFF, r2 = 0xFF;
      std::uint8_t lx = 0x80, ly = 0x80, rx = 0x80, ry = 0x80;
-     if (port == 0) read_keyboard(pressed, lx, ly, rx, ry);
+-    if (port == 0) read_keyboard(pressed, lx, ly, rx, ry);
++    if (keyboard) read_keyboard(pressed, lx, ly, rx, ry);
 +    const std::uint16_t keyboard_shoulders = pressed & (kL1 | kR1 | kL2 | kR2);
      if (pad) {
          for (const PadBinding &b : kPadButtons)
              if (b.button != SDL_CONTROLLER_BUTTON_BACK && SDL_GameControllerGetButton(pad, b.button)) pressed |= b.mask;
-@@ -814,8 +788,19 @@ void poll_port(int port) {
+@@ -814,8 +811,19 @@ void poll_port(int port) {
              pressed |= bit;
              pressure = static_cast<std::uint8_t>(std::max(1, v * 255 / 32767));
          };
@@ -1266,7 +1500,7 @@ index 419c9cc..e539e83 100644
          stick(pad, SDL_CONTROLLER_AXIS_LEFTX, SDL_CONTROLLER_AXIS_LEFTY, lx, ly);
          stick(pad, SDL_CONTROLLER_AXIS_RIGHTX, SDL_CONTROLLER_AXIS_RIGHTY, rx, ry);
      }
-@@ -880,9 +865,6 @@ void cycle_look(int step = 1) {
+@@ -880,9 +888,6 @@ void cycle_look(int step = 1) {
      g_look = (g_look + step + keymap::kLookCount) % keymap::kLookCount;
      g_keys.look = g_look;
      apply_video_options();
@@ -1276,7 +1510,39 @@ index 419c9cc..e539e83 100644
      std::fprintf(stderr, "[video] picture look %d: %s\n", g_look, keymap::look_name(g_look));
      if (g_look_forced) return;
      rewrite_keys_file([](const std::string &t) { return keymap::with_look(t, g_look); }, "look");
-@@ -993,10 +975,6 @@ void open_menu(const char *why) {
+@@ -904,7 +909,7 @@ void window_pixels(int &w, int &h) {
+ // Makes the panel (the menu, or the note after it) for the window's size and hands it to the one who draws (or takes it away).
+ void menu_paint(bool show_again = true) {
+     if (show_again) g_menu_redraw = true;
+-    g_overlay_on = g_menu.is_open() || !g_note_text.empty();
++    g_overlay_on = g_menu.is_open() || g_black_until || !g_note_text.empty();
+     if (!g_overlay_on) {
+ #ifdef PS2_GPU
+         if (g_gpu_present) ps2::gs::gpu::set_overlay(nullptr, 0, 0, 0, 0);
+@@ -932,6 +937,8 @@ void menu_paint(bool show_again = true) {
+             v.key_note = g_key_note;
+         }
+         g_menu.draw(w, h, v, g_menu_picture);
++    } else if (g_black_until) {
++        g_menu_picture = {std::vector<std::uint32_t>(static_cast<std::size_t>(std::max(w, 1)) * std::max(h, 1), 0xFF000000u), std::max(w, 1), std::max(h, 1), 0, 0};
+     } else {
+         quickmenu::Menu::draw_note(w, h, g_note_text, g_menu_picture);
+     }
+@@ -982,21 +989,18 @@ void menu_show_again() {
+     SDL_RenderPresent(g_renderer);
+ }
+ 
+-void open_menu(const char *why) {
++void open_menu(const char *why, const std::string *game_over = nullptr) {
+     if (g_menu.is_open()) return;
+     reload_keys_if_changed();
+     g_note_text.clear();
+     g_key_note.clear();
+-    g_menu.open();
++    if (game_over) g_menu.open_game_over(*game_over);
++    else g_menu.open();
+     g_menu.set_key_rows(keymap::kChangeableCount);
+     g_menu_hold.store(true, std::memory_order_release);
      g_menu_opened_ticks = SDL_GetTicks();
      SDL_SetRelativeMouseMode(SDL_FALSE);  // the pointer can click the entries
      SDL_ShowCursor(SDL_ENABLE);
@@ -1287,7 +1553,7 @@ index 419c9cc..e539e83 100644
      std::fprintf(stderr, "[menu] the quick menu opens (%s) at frame %llu; the game waits\n", why, static_cast<unsigned long long>(ps2::frames_run()));
      menu_paint();
  }
-@@ -1012,14 +990,6 @@ void close_menu(const char *why) {
+@@ -1012,14 +1016,6 @@ void close_menu(const char *why) {
      g_menu_hold.store(false, std::memory_order_release);
  }
  
@@ -1302,7 +1568,7 @@ index 419c9cc..e539e83 100644
  // the lines of keys.ini for these buttons, written with the keys now in force (comments and every other line stay as they are)
  void write_key_lines(const std::vector<int> &actions) {
      if (actions.empty()) return;
-@@ -1091,55 +1061,39 @@ void menu_command(quickmenu::Command c, int step) {
+@@ -1091,55 +1087,39 @@ void menu_command(quickmenu::Command c, int step) {
      switch (c) {
      case Command::none: menu_paint(); return;  // (Quit asked once: the entry shows the question)
      case Command::resume: close_menu("Resume"); return;
@@ -1358,7 +1624,7 @@ index 419c9cc..e539e83 100644
          std::fprintf(stderr, "[menu] widescreen %s\n", on ? "on" : "off");
          rewrite_keys_file([on](const std::string &t) { return keymap::with_widescreen(t, on); }, "widescreen setting");
          break;
-@@ -1156,7 +1110,7 @@ void menu_command(quickmenu::Command c, int step) {
+@@ -1156,9 +1136,16 @@ void menu_command(quickmenu::Command c, int step) {
          break;
      }
      case Command::keys:
@@ -1366,8 +1632,36 @@ index 419c9cc..e539e83 100644
 +        // The menu stays open behind the card; the game keeps waiting.
          show_key_card("Keys in the quick menu");
          break;
++    case Command::retry:
++        ps2::checkpoint(true);  // served before the game's next frame
++        if (g_pipe) g_pipe->flush();  // the sound of the battle that ended
++        g_black_until = (SDL_GetTicks() + 900) | 1u;
++        close_menu("Retry");
++        return;
++    case Command::give_up:
      case Command::quit:
-@@ -1239,8 +1193,6 @@ bool menu_event(const SDL_Event &e) {
+         std::fprintf(stderr, "[menu] Quit the game: the memory card is written, the game ends\n");
+         ps2::flush_memory_card();  // right away, as when the window is closed
+@@ -1216,9 +1203,17 @@ bool menu_event(const SDL_Event &e) {
+     // Esc, Circle, the right mouse button: one page back on the keys page, else the menu closes
+     const auto back = [](const char *why) {
+         if (g_menu.back()) menu_paint();
+-        else close_menu(why);
++        else if (!g_menu.on_game_over()) close_menu(why);
+     };
+     if (g_menu.capturing()) return capture_event(e);
++    if (g_menu.on_game_over()) {  // only an answer closes it: these keys close the quick menu
++        if (e.type == SDL_KEYDOWN && (is_menu_key(e.key.keysym.scancode) || e.key.keysym.scancode == SDL_SCANCODE_F9 || is_help_key(e.key.keysym.scancode))) return true;
++        if (e.type == SDL_CONTROLLERBUTTONDOWN && e.cbutton.button == SDL_CONTROLLER_BUTTON_GUIDE) return true;
++        if (e.type == SDL_CONTROLLERBUTTONDOWN && e.cbutton.button == SDL_CONTROLLER_BUTTON_START) {
++            menu_command(g_menu.choose(), 1);
++            return true;
++        }
++    }
+     switch (e.type) {
+     case SDL_KEYDOWN: {
+         const SDL_Scancode k = e.key.keysym.scancode;
+@@ -1239,8 +1234,6 @@ bool menu_event(const SDL_Event &e) {
              break;
          // the program's keys keep working; those that need the game running close the menu first
          case SDL_SCANCODE_F2: if (!e.key.repeat) menu_command(Command::look, 1); break;
@@ -1376,7 +1670,7 @@ index 419c9cc..e539e83 100644
          case SDL_SCANCODE_F9:
              if (!e.key.repeat) {
                  close_menu("F9");
-@@ -1281,9 +1233,11 @@ bool menu_event(const SDL_Event &e) {
+@@ -1281,9 +1274,11 @@ bool menu_event(const SDL_Event &e) {
              was = now;
          }
          return true;
@@ -1390,7 +1684,7 @@ index 419c9cc..e539e83 100644
      case SDL_MOUSEBUTTONDOWN:
          if (e.button.button == SDL_BUTTON_LEFT && menu_pointer_select()) menu_command(g_menu.choose(), 1);
          else if (e.button.button == SDL_BUTTON_RIGHT) back("the right mouse button");
-@@ -1299,22 +1253,18 @@ bool menu_event(const SDL_Event &e) {
+@@ -1299,22 +1294,18 @@ bool menu_event(const SDL_Event &e) {
  void show_notice() {
      ps2::QuickNotice n;
      if (ps2::quick_notice(n)) {
@@ -1415,14 +1709,14 @@ index 419c9cc..e539e83 100644
 -        g_notice_text.clear();
 -        refresh_title();
 +    }
-+    if (std::string text; !g_menu.is_open() && ps2::purgatory_note(text)) {
-+        g_note_text = text;
-+        g_note_until = SDL_GetTicks() + 4000;
-+        menu_paint(false);
++    if (std::string text; !g_menu.is_open() && ps2::purgatory_game_over(text)) open_menu("Game Over", &text);
++    if (g_black_until && static_cast<Sint32>(SDL_GetTicks() - g_black_until) >= 0) {
++        g_black_until = 0;
++        if (!g_menu.is_open()) menu_paint(false);
      }
      if (!g_note_text.empty() && static_cast<Sint32>(SDL_GetTicks() - g_note_until) >= 0) {
          g_note_text.clear();
-@@ -1361,15 +1311,14 @@ void poll() {
+@@ -1361,15 +1352,14 @@ void poll() {
          }
          if (menu_event(e)) continue;
          if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_F11 && !e.key.repeat) toggle_fullscreen();
@@ -1441,7 +1735,7 @@ index 419c9cc..e539e83 100644
          }
          if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED && g_gpu_present) {
              int w = 0, h = 0;
-@@ -1548,56 +1497,13 @@ double process_cpu_seconds() {
+@@ -1548,56 +1538,13 @@ double process_cpu_seconds() {
  #endif
  }
  
@@ -1499,7 +1793,7 @@ index 419c9cc..e539e83 100644
  }
  
  // PS2_PRESENT_LOG=1: once a second, how long the emulation thread waited per frame for the window thread (post_present: the
-@@ -1680,9 +1586,10 @@ void on_vblank() {
+@@ -1680,9 +1627,10 @@ void on_vblank() {
  
  // The quick menu with threads: the emulation thread waits here, at the end of its frame, until the menu closes.
  void hold_for_menu() {
@@ -1512,7 +1806,7 @@ index 419c9cc..e539e83 100644
      if (g_pipe) g_pipe->note_wait(audio_seconds() - since);  // the wait is no slowness of the game: no stretched sound after it
      g_last = 0;
  }
-@@ -1701,8 +1608,9 @@ public:
+@@ -1701,8 +1649,9 @@ public:
          return file_ != nullptr;
      }
      void write(const std::int16_t *samples, std::size_t frames) {
@@ -1524,7 +1818,7 @@ index 419c9cc..e539e83 100644
          frames_ += frames;
          if (frames_ - synced_ >= 48000) header();
      }
-@@ -1716,8 +1624,8 @@ public:
+@@ -1716,8 +1665,8 @@ public:
  
  private:
      void header() {
@@ -1535,7 +1829,7 @@ index 419c9cc..e539e83 100644
          std::fseek(file_, 0, SEEK_SET);
          std::fwrite(words, 4, sizeof words / 4, file_);
          std::fseek(file_, 0, SEEK_END);
-@@ -1797,7 +1705,10 @@ void mix_beep(std::int16_t *samples, std::size_t frames) {
+@@ -1797,7 +1746,10 @@ void mix_beep(std::int16_t *samples, std::size_t frames) {
          const double ramp = std::min({1.0, position / 240.0, left / 240.0});  // 5 ms in and out, so the tone does not click
          const int v = static_cast<int>(std::sin(phase) * ramp * 3500.0);
          phase += 2.0 * 3.14159265358979 * seq[index].hz / 48000.0;
@@ -1547,7 +1841,7 @@ index 419c9cc..e539e83 100644
      }
  }
  
-@@ -1809,7 +1720,7 @@ void queue_audio(const std::int16_t *samples, std::size_t frames) {
+@@ -1809,7 +1761,7 @@ void queue_audio(const std::int16_t *samples, std::size_t frames) {
  }
  
  // The sound device asks for its next block (its own thread): the pipe hands over the game's sound, stretched when the game is slow,
@@ -1556,7 +1850,7 @@ index 419c9cc..e539e83 100644
  void audio_callback(void *, Uint8 *stream, int length) {
      static thread_local bool named = false;  // the sound device's own thread
      if (!named) {
-@@ -1817,6 +1728,21 @@ void audio_callback(void *, Uint8 *stream, int length) {
+@@ -1817,6 +1769,21 @@ void audio_callback(void *, Uint8 *stream, int length) {
          ps2::crash::enter_thread(ps2::crash::Thread::Sound);
      }
      ps2::crash::test_poll(ps2::crash::Thread::Sound);
@@ -1578,7 +1872,7 @@ index 419c9cc..e539e83 100644
      g_pipe->render(reinterpret_cast<std::int16_t *>(stream), static_cast<std::size_t>(length) / 4, audio_seconds(), mix_beep);
  }
  
-@@ -1825,12 +1751,12 @@ void write_audio_dumps() {
+@@ -1825,12 +1792,12 @@ void write_audio_dumps() {
      if (g_pipe->device_tap.on) {
          chunk.clear();
          g_pipe->device_tap.take(chunk);
@@ -1593,7 +1887,7 @@ index 419c9cc..e539e83 100644
      }
  }
  
-@@ -1951,9 +1877,8 @@ bool open_window(bool fullscreen) {
+@@ -1951,9 +1918,8 @@ bool open_window(bool fullscreen) {
  #ifdef __APPLE__
      if (!std::getenv("PS2_SDL_RENDERER")) flags |= SDL_WINDOW_METAL;
  #endif
@@ -1605,7 +1899,7 @@ index 419c9cc..e539e83 100644
      if (!g_window) {
          std::fprintf(stderr, "SDL: %s\n", SDL_GetError());
          return false;
-@@ -1973,12 +1898,29 @@ bool open_window(bool fullscreen) {
+@@ -1973,12 +1939,29 @@ bool open_window(bool fullscreen) {
      want.freq = 48000;
      want.format = AUDIO_S16SYS;
      want.channels = 2;
@@ -1636,7 +1930,7 @@ index 419c9cc..e539e83 100644
      static ps2sound::SoundPipe pipe(config);
      g_pipe = &pipe;
      want.callback = audio_callback;
-@@ -1988,8 +1930,8 @@ bool open_window(bool fullscreen) {
+@@ -1988,8 +1971,8 @@ bool open_window(bool fullscreen) {
          SDL_AudioSpec device{};
          char *name = nullptr;
          if (SDL_GetDefaultAudioInfo(&name, &device, 0) == 0)
@@ -1647,7 +1941,7 @@ index 419c9cc..e539e83 100644
          SDL_free(name);
          const std::string dump = ps2::os::env("PS2_AUDIO_DUMP");
          if (!dump.empty() && g_dump.open(dump)) {
-@@ -2011,11 +1953,8 @@ bool open_window(bool fullscreen) {
+@@ -2011,11 +1994,8 @@ bool open_window(bool fullscreen) {
      for (int i = 0; i < SDL_NumJoysticks(); ++i)
          if (SDL_IsGameController(i)) open_pad(i);
      SDL_ShowCursor(SDL_DISABLE);  // no pointer over the game (the title bar and the window's edge still show it)
@@ -1659,7 +1953,7 @@ index 419c9cc..e539e83 100644
      apply_mouse_mode();
      return true;
  }
-@@ -2202,7 +2141,7 @@ int run_window(const std::function<int()> &emulate) {
+@@ -2202,7 +2182,7 @@ int run_window(const std::function<int()> &emulate) {
          if (!waits().on) {
              if (ps2::render_pending(g_gpu_present, g_gpu_present ? none : copy, show_speed, 8.0) == ps2::Rendered::idle) {
                  window_stage("waiting for the emulation to post work (wait_render_work)");
@@ -1668,7 +1962,7 @@ index 419c9cc..e539e83 100644
              }
              continue;
          }
-@@ -2211,7 +2150,7 @@ int run_window(const std::function<int()> &emulate) {
+@@ -2211,7 +2191,7 @@ int run_window(const std::function<int()> &emulate) {
          const auto t1 = WaitLog::Clock::now();
          if (idle) {
              window_stage("waiting for the emulation to post work (wait_render_work)");
@@ -1678,7 +1972,7 @@ index 419c9cc..e539e83 100644
          waits().working.store(waits().working.load() + std::chrono::duration<double, std::milli>(t1 - t0).count());
          if (idle) waits().idle.store(waits().idle.load() + WaitLog::ms(t1));
 diff --git a/runtime/include/ps2/system.hpp b/runtime/include/ps2/system.hpp
-index e45bb27..f930237 100644
+index e45bb27..d6a0e81 100644
 --- a/runtime/include/ps2/system.hpp
 +++ b/runtime/include/ps2/system.hpp
 @@ -207,6 +207,9 @@ void set_pad_connected(int pad, bool connected);
@@ -1691,7 +1985,7 @@ index e45bb27..f930237 100644
  void set_audio_sink(std::function<void(const std::int16_t *samples, std::size_t frames)> sink);
  // Writes the memory card file if the game changed the card since the last write; call it wherever the game can end. hurry: do not wait
  // long for the card (Ctrl+C, a crash).
-@@ -223,6 +226,26 @@ int save_memory_card_after_crash(const char **where);
+@@ -223,6 +226,29 @@ int save_memory_card_after_crash(const char **where);
  enum class QuickKey { save, load, report };
  // Asks for it; any thread may call this. The emulation does the work at the next frame boundary.
  void quick_request(QuickKey key);
@@ -1708,7 +2002,10 @@ index e45bb27..f930237 100644
 +bool purgatory_boot(bool start);
 +void purgatory_battle(const Cpu &c);
 +bool purgatory_tick();
-+bool purgatory_note(std::string &text);
++bool purgatory_game_over(std::string &text);  // true once, when the Game Over screen is due
++void purgatory_restart();
++// A state kept in memory: save it (false) or go back to it (true) at the next safe point. Any thread may ask.
++bool checkpoint(bool load);
 +bool purgatory_active();
 +void purgatory_steer(const Cpu &c);
 +bool purgatory_props();
@@ -1757,7 +2054,7 @@ index ebe9128..36c51dc 100644
          }
          std::sort(libraries.begin(), libraries.end());
 diff --git a/runtime/src/gs/gif.cpp b/runtime/src/gs/gif.cpp
-index 446c60b..76d8f9a 100644
+index 446c60b..254be55 100644
 --- a/runtime/src/gs/gif.cpp
 +++ b/runtime/src/gs/gif.cpp
 @@ -2,21 +2,29 @@
@@ -1791,7 +2088,7 @@ index 446c60b..76d8f9a 100644
  
  namespace ps2::gif {
  
-@@ -408,6 +416,477 @@ void render_reset() {
+@@ -408,6 +416,509 @@ void render_reset() {
      for (Path &p : g_paths) p = Path{};
  }
  
@@ -1807,8 +2104,10 @@ index 446c60b..76d8f9a 100644
 +// PS2_HUD_BG: the full-screen pictures behind the menus (indexed textures drawn at depth 0, also stretched by the wide picture):
 +//   0 as they are, 1 fill the picture with their proportions kept (an eighth is cut at the top and at the bottom), 2 whole, with bars at the sides
 +// PS2_HUD_LOG=<frame> or <first>-<last> prints the tags and groups of those frames.
-+// shortcut: the battle layout is told by the ring's place and the picture's height (224 lines), measured in XL; with two players, or a
-+// game that draws it elsewhere, mode 2 is mode 1. Upgrade: anchors from the game's HUD code.
++// With two players (each has half of the picture, told by the two gourds of their life bars) each half gets its bars at the left and its map
++// and KO count at the right.
++// shortcut: the battle layouts are told by the place of the ring or of the gourds and the picture's height (224 lines), measured in XL; in a
++// game that draws them elsewhere, mode 2 is mode 1. Upgrade: anchors from the game's HUD code.
 +static int hud_mode() {
 +    static const int mode = [] {
 +        const char *v = std::getenv("PS2_HUD_43");
@@ -1982,6 +2281,9 @@ index 446c60b..76d8f9a 100644
 +    thread_local std::vector<std::uint32_t> parent, order;
 +    thread_local std::uint64_t seen_frame = ~0ull;
 +    thread_local bool battle = false, ring = false;  // the battle HUD was up in the last frame; its ring was seen in this one
++    thread_local bool split = false;               // two players: both gourds were in their places in the last frame
++    thread_local int gourds = 0;                   // those seen in this one: 1 the upper, 2 the lower
++    thread_local int strip = 0;                    // two players: the strip behind this frame's message, told by its first piece: kRight the objective, kPlain a message in the middle, -1 none
 +    struct Panel { int x0, y0, x1, y1; };
 +    thread_local Panel panel[2];                   // the side panels of the last frame, left and right
 +    thread_local int title_end = 0, title_y0 = 0, title_y1 = 0;  // the title of this frame's menu: what follows it on its line goes with it
@@ -1999,6 +2301,9 @@ index 446c60b..76d8f9a 100644
 +        enemy = false;
 +        battle = ring;
 +        ring = false;
++        split = gourds == 3;
++        gourds = 0;
++        strip = -1;
 +        map_screen = map_seen;
 +        map_seen = false;
 +        last_tags.clear();
@@ -2039,7 +2344,7 @@ index 446c60b..76d8f9a 100644
 +            return k;
 +        };
 +        windows.clear();
-+        if (mode == 2 && !battle) {
++        if (mode == 2 && !battle && !split) {
 +            std::vector<std::uint32_t> tiles;
 +            for (std::size_t k = 0; k < n; ++k)
 +                if (seen[k].verts == 4 && seen[k].kind != kBand && seen[k].kind != kTall && seen[k].x1 > seen[k].x0) tiles.push_back(static_cast<std::uint32_t>(k));
@@ -2132,7 +2437,8 @@ index 446c60b..76d8f9a 100644
 +        if (!t.hud) continue;
 +        // the ground of the battle map: meshes (the letters, bars and plates have 2 or 4 vertices). Enlarged, they go far past the disc that
 +        // shows them, even across the picture, and each would get a place of its own, away from the marks
-+        if (mode == 2 && battle && h <= 256 && t.x.size() >= 6 && t.x1 >= w / 2 && t.y0 <= 115 && !(tall && t.y0 >= 0 && t.y1 <= h)) {
++        const bool pass = split && t.y0 == 0 && t.y1 >= 112;  // a full-screen pass, in halves; the upper view's is cut at the middle
++        if (mode == 2 && (split ? !pass : battle && t.y0 <= 115) && h <= 256 && t.x.size() >= 6 && t.x1 >= w / 2 && !(tall && t.y0 >= 0 && t.y1 <= h)) {
 +            t.anchor = 2;
 +            continue;
 +        }
@@ -2146,7 +2452,30 @@ index 446c60b..76d8f9a 100644
 +            continue;
 +        }
 +        int kind = tall ? kTall : kPlain;
-+        if (mode == 2 && h <= 256 && !tall) {
++        const bool halves = mode == 2 && split && h <= 256 && !tall;
++        if (mode == 2 && h <= 256 && t.x.size() == 2 && std::abs(t.x0 - 16) <= 1 && std::abs(t.x1 - 56) <= 1 && std::abs(t.y1 - t.y0 - 36) <= 1)
++            gourds |= std::abs(t.y0 - 72) <= 1 ? 1 : std::abs(t.y0 - 184) <= 1 ? 2 : 0;
++        if (halves) {
++            const int tw = t.x1 - t.x0, th = t.y1 - t.y0;
++            const int low = t.y0 >= 112 ? 112 : 0, top = t.y0 - low, bottom = t.y1 - low;  // its place in its own half
++            const bool sprite = t.x.size() == 2;
++            // a dialog, over the line between the halves: first the outer end of the name plate, then the balloon and the portrait
++            if (sprite && tw == 32 && th == 16 && std::abs(t.y0 - 121) <= 1) {
++                if (std::abs(t.x0 + 6) <= 1) dialog_y = t.y0, dialog_side = kLeft, plate_left = true;
++                else if (std::abs(t.x1 - w - 6) <= 1) dialog_y = t.y0, dialog_side = kRight, plate_right = true;
++            }
++            const bool two = plate_left && plate_right;
++            if (two && sprite && tw == 32 && std::abs(t.y0 - dialog_y + 20) <= 1) dialog_side = t.x0 + t.x1 < w ? kLeft : kRight;  // the tail of the balloon
++            if (strip < 0 && t.x.size() == 4 && std::abs(t.y0 - 104) <= 1 && std::abs(t.y1 - 118) <= 1) strip = t.x0 >= w / 8 ? kRight : kPlain;
++            if (dialog_y && t.y0 >= dialog_y - 38 && t.y1 <= dialog_y + 18) {
++                const bool officer = t.y0 >= dialog_y - 1 || (tw == 64 && th == 36);  // the name and the portrait stay at their own side
++                kind = two && officer ? (t.x0 + t.x1 < w ? kLeft : kRight) : dialog_side;
++            } else if (strip == kRight && t.y0 >= 103 && t.y1 <= 119 && t.x0 >= w / 8) kind = kRight;
++            else if (t.x0 >= w * 5 / 8 && bottom <= 109) kind = kRight;  // the map, the combo, the KO count
++            else if (sprite && t.x0 >= w * 5 / 8 && th >= 12 && top >= 60) kind = kRight;  // the KO count while it grows
++            else if (t.x0 < w / 2 && top >= 60 && bottom <= 109) kind = kLeft;  // the bars
++            else if (top >= 6 && bottom <= 42) kind = kLeft;  // the officer being fought (what is at the right went there already)
++        } else if (mode == 2 && h <= 256 && !tall) {
 +            if (std::abs(t.x0 - 14) <= 6 && std::abs(t.x1 - 110) <= 6 && std::abs(t.y0 - 170) <= 5 && std::abs(t.y1 - 218) <= 5) ring = true;
 +            const int tw = t.x1 - t.x0, th = t.y1 - t.y0;
 +            const bool sprite = t.x.size() == 2;
@@ -2160,7 +2489,7 @@ index 446c60b..76d8f9a 100644
 +            else if (sprite && tw == 16 && th == 8 && t.x0 >= 490 && t.y0 >= 164 && t.y0 <= 172) kind = kRight;  // the time left, over the KO count
 +            else if (t.y0 >= 169) kind = t.x0 >= w * 11 / 16 || (t.x0 >= 150 && (t.y0 < 189 || t.y1 <= 190)) ? kRight : kLeft;  // 189: the line under the objective
 +        }
-+        if (mode == 2 && kind == kPlain) {
++        if (mode == 2 && kind == kPlain && !halves) {
 +            const int top = t.y0 * 448 / h, bottom = t.y1 * 448 / h;
 +            // a dialog: its first shape is the left end of the name plate
 +            if (h <= 256 && t.x.size() == 2 && std::abs(t.x0 - 58) <= 2 && std::abs(t.x1 - 90) <= 2 && std::abs(t.y1 - t.y0 - 16) <= 1 && t.y0 >= 100 && t.y0 <= 150) dialog_y = t.y0, dialog_side = kLeft, plate_left = true;
@@ -2269,7 +2598,7 @@ index 446c60b..76d8f9a 100644
  void render(int path, const std::uint8_t *data, std::uint32_t qwc) {
      gs::trace::g_path = path & 3;  // one store a message; the draw trace prints it with each shape
      if (path & kTripFlag) [[unlikely]] {
-@@ -433,6 +912,22 @@ void render(int path, const std::uint8_t *data, std::uint32_t qwc) {
+@@ -433,6 +944,22 @@ void render(int path, const std::uint8_t *data, std::uint32_t qwc) {
          return;
      }
      GsSink sink{path};
@@ -2292,7 +2621,7 @@ index 446c60b..76d8f9a 100644
      walk(g_paths[path], data, qwc, sink);
  }
  
-@@ -450,7 +945,25 @@ void end_runaway_kick(std::uint32_t address) {
+@@ -450,7 +977,28 @@ void end_runaway_kick(std::uint32_t address) {
      gs::queue::post(gs::queue::kGif, static_cast<std::uint32_t>(1 | kEndPacket), address, nullptr, 0);
  }
  
@@ -2306,7 +2635,10 @@ index 446c60b..76d8f9a 100644
 +    }
 +    return false;
 +}
-+bool holds_battle_hud(const std::uint8_t *data, std::uint32_t qwc) { return holds_vertex(data, qwc, 14, 171); }
++// With two players, the gourd of the upper half: its sprite goes from (16,72) to (56,108).
++bool holds_battle_hud(const std::uint8_t *data, std::uint32_t qwc) {
++    return purgatory::split_scene() ? holds_vertex(data, qwc, 16, 72) && holds_vertex(data, qwc, 56, 108) : holds_vertex(data, qwc, 14, 171);
++}
 +
  void transfer(int path, const std::uint8_t *data, std::uint32_t qwc) {
 +    if (path == 2 && purgatory::scene_wanted() && hold_here()) [[unlikely]] {
@@ -4087,7 +4419,7 @@ index 3c5b3f4..d88bddd 100644
          static bool complained = false;
          if (!complained) std::fprintf(stderr, "[mc] warning: no backup of the card was made: %s\n", why.c_str());
 diff --git a/runtime/src/iop/spu2.cpp b/runtime/src/iop/spu2.cpp
-index 672ccb3..4bf2fe9 100644
+index 672ccb3..9040d76 100644
 --- a/runtime/src/iop/spu2.cpp
 +++ b/runtime/src/iop/spu2.cpp
 @@ -101,6 +101,12 @@ bool *block_end(const Voice &v) {
@@ -4152,8 +4484,17 @@ index 672ccb3..4bf2fe9 100644
      if ((v.voll | v.volr) & 0x8000u) render_voice_batch<true>(v, 1u << voice, route, dry, wet, raw, noise);
      else render_voice_batch<false>(v, 1u << voice, route, dry, wet, raw, noise);
  }
-@@ -715,7 +751,9 @@ void note_batch(const std::int32_t (&peak_pre)[2], std::int32_t peak_out) {
+@@ -713,9 +749,18 @@ void note_batch(const std::int32_t (&peak_pre)[2], std::int32_t peak_out) {
+     bump(g_totals.batches);
+ }
  
++// PS2_MUSIC=off leaves the music out of the mix and =only keeps nothing else. Koei's driver streams it in stereo through the last two
++// voices of core 1. The voices still play, so the game sees no difference.
++bool left_out(int core, int voice) {
++    static const std::string music = os::env("PS2_MUSIC");
++    return music == "off" ? core == 1 && voice >= 22 : music == "only" && !(core == 1 && voice >= 22);
++}
++
  void tick() {
      const cost::Timer time_it(cost::kSpuTick);
 -    std::int16_t out[kBatch * 2];
@@ -4163,16 +4504,20 @@ index 672ccb3..4bf2fe9 100644
      std::int32_t sum[2][kBatch][2] = {}, wet[2][kBatch][2] = {}, echo[2][kBatch][2] = {};
      std::int16_t rings[2][8][kBatch] = {};
      static std::int32_t last_echo[2][2] = {};
-@@ -735,7 +773,7 @@ void tick() {
+@@ -734,8 +779,10 @@ void tick() {
+                 ++active;
                  ++phases[v.phase];
              }
-             render_voice(v, static_cast<unsigned>(i), route, sum[c], wet[c], i == 1 ? rings[c][2] : i == 3 ? rings[c][3] : nullptr,
+-            render_voice(v, static_cast<unsigned>(i), route, sum[c], wet[c], i == 1 ? rings[c][2] : i == 3 ? rings[c][3] : nullptr,
 -                         (non >> i) & 1u ? noise : nullptr);
-+                         (non >> i) & 1u ? noise : nullptr, g_surround ? rear[c] : nullptr, &g_rear[c][i]);
++            const bool skip = left_out(c, i);
++            std::int32_t nowhere[2][kBatch][2] = {};
++            render_voice(v, static_cast<unsigned>(i), route, skip ? nowhere[0] : sum[c], skip ? nowhere[1] : wet[c], i == 1 ? rings[c][2] : i == 3 ? rings[c][3] : nullptr,
++                         (non >> i) & 1u ? noise : nullptr, g_surround && !skip ? rear[c] : nullptr, &g_rear[c][i]);
          }
          for (unsigned n = 0; n < kBatch; ++n) {
              rings[c][4][n] = clamp16(sum[c][n][0]);
-@@ -775,6 +813,18 @@ void tick() {
+@@ -775,6 +822,18 @@ void tick() {
          out[n * 2 + 1] = clamp16(mix[1]);
          peak_out = std::max({peak_out, std::abs(static_cast<std::int32_t>(out[n * 2])), std::abs(static_cast<std::int32_t>(out[n * 2 + 1]))});
      }
@@ -4191,7 +4536,7 @@ index 672ccb3..4bf2fe9 100644
      note_batch(peak_pre, peak_out);
      write_rings(0, rings[0]);
      write_rings(1, rings[1]);
-@@ -785,7 +835,7 @@ void tick() {
+@@ -785,7 +844,7 @@ void tick() {
      g_last_tick = kernel::now();
      g_chip_wav.write(out, kBatch);
      g_out_wav.write(out, kBatch);
@@ -4200,7 +4545,7 @@ index 672ccb3..4bf2fe9 100644
      feed_input(0);
      feed_input(1);
      g_next_tick += kBatch * kCyclesPerSample;
-@@ -802,6 +852,32 @@ void keep_ticking() {
+@@ -802,6 +861,32 @@ void keep_ticking() {
  std::uint32_t set_hi(std::uint32_t address, std::uint32_t v) { return ((v & 0xFu) << 16) | (address & 0xFFFFu); }
  std::uint32_t set_lo(std::uint32_t address, std::uint32_t v) { return (address & 0xF0000u) | (v & 0xFFFFu); }
  
@@ -4233,7 +4578,7 @@ index 672ccb3..4bf2fe9 100644
  std::uint32_t read_voice(Core &k, std::uint32_t off) {
      if (off < 0x180u) {
          const Voice &v = k.voices[off >> 4];
-@@ -811,7 +887,7 @@ std::uint32_t read_voice(Core &k, std::uint32_t off) {
+@@ -811,7 +896,7 @@ std::uint32_t read_voice(Core &k, std::uint32_t off) {
          case 0x4: return v.pitch;
          case 0x6: return v.adsr1;
          case 0x8: return v.adsr2;
@@ -4242,7 +4587,7 @@ index 672ccb3..4bf2fe9 100644
          case 0xC: return static_cast<std::uint32_t>(v.vol[0].level);
          default: return static_cast<std::uint32_t>(v.vol[1].level);
          }
-@@ -868,13 +944,6 @@ void write_voice(Core &k, std::uint32_t off, std::uint32_t value) {
+@@ -868,13 +953,6 @@ void write_voice(Core &k, std::uint32_t off, std::uint32_t value) {
      }
  }
  
@@ -4256,7 +4601,7 @@ index 672ccb3..4bf2fe9 100644
  // The chip takes a key on within a sample: ENDX, ENVX and NAX of the voice start over at once. The sound driver may look at them
  // right after the key on (Urban Reign's NUSOUND does), and a voice still marked as ended there is taken for a free one and given to
  // the next sound, so the first sound (a fighter's cry when knocked out) never plays. PS2_SPU2_KON_LATE=1 keeps the old way (the key
-@@ -894,6 +963,7 @@ void key(Core &k, std::uint32_t mask, bool on) {
+@@ -894,6 +972,7 @@ void key(Core &k, std::uint32_t mask, bool on) {
          if (on) {
              v.key_on = true;
              if (!kon_late()) key_on(v);
@@ -4264,7 +4609,7 @@ index 672ccb3..4bf2fe9 100644
          } else if (v.key_on) v.key_on = false;
          else if (v.phase != kOff) v.phase = kRelease;
          // for the problem report
-@@ -1047,6 +1117,8 @@ void reset() {
+@@ -1047,6 +1126,8 @@ void reset() {
      clear_summary();
      const std::string chip = os::env("PS2_DUMP_AUDIO"), out = os::env("PS2_AUDIO_DUMP");
      if (!chip.empty() && g_chip_wav.open(chip)) std::fprintf(stderr, "[spu2] writing the sound chip's output to %s\n", chip.c_str());
@@ -4273,7 +4618,7 @@ index 672ccb3..4bf2fe9 100644
      // the sink is set before the machine resets (host/window.cpp opens the sound device first)
      if (!out.empty() && out != chip && !g_sink && g_out_wav.open(out)) std::fprintf(stderr, "[spu2] writing the sound to %s (no sound device)\n", out.c_str());
  }
-@@ -1118,6 +1190,11 @@ void dma(int core, std::uint32_t madr, std::uint32_t words, bool to_spu, int cha
+@@ -1118,6 +1199,11 @@ void dma(int core, std::uint32_t madr, std::uint32_t words, bool to_spu, int cha
          return;
      }
      const std::uint32_t halfwords = words * 2;
@@ -4285,7 +4630,7 @@ index 672ccb3..4bf2fe9 100644
      if (to_spu) check_irq(k.tsa, halfwords);
      for (std::uint32_t i = 0; i < halfwords; ++i) {
          std::uint16_t *spu = &g_ram[(k.tsa + i) & kRamMask];
-@@ -1155,6 +1232,9 @@ void dma_stop(int core) {
+@@ -1155,6 +1241,9 @@ void dma_stop(int core) {
      stamp(g_totals.last_stop[core]);
  }
  
@@ -4295,7 +4640,7 @@ index 672ccb3..4bf2fe9 100644
  void set_sink(std::function<void(const std::int16_t *, std::size_t)> sink) { g_sink = std::move(sink); }
  
  void dump_voices() {
-@@ -1181,6 +1261,7 @@ void dump_voices() {
+@@ -1181,6 +1270,7 @@ void dump_voices() {
  // included. A file left open is closed when the program exits normally, or keeps its last header update.
  void dump_audio(const char *) {
      g_chip_wav.close();
@@ -4355,10 +4700,10 @@ index dbfc524..70054f6 100644
          ret(c, 0);
 diff --git a/runtime/src/purgatory.cpp b/runtime/src/purgatory.cpp
 new file mode 100644
-index 0000000..593e252
+index 0000000..818277e
 --- /dev/null
 +++ b/runtime/src/purgatory.cpp
-@@ -0,0 +1,1505 @@
+@@ -0,0 +1,1664 @@
 +#include "ps2/system.hpp"
 +#include "ps2/memory.hpp"
 +#include "ps2/os.hpp"
@@ -4466,8 +4811,37 @@ index 0000000..593e252
 +}
 +
 +std::array<std::uint64_t, kActors> rage;  // hasta cuando dura el RAGE de cada enemigo
-+constexpr unsigned kDress = 0x52D680;  // lo que lleva puesto el jugador: arma en +0x67
-+unsigned hero() { return std::min(ld32(0x5211F4), 18u); }  // el personaje elegido
++
++// Lo que cada funcion recuerda entre cuadros durante una incursion; RETRY lo deja como al arrancar.
++struct Memory {
++    std::vector<unsigned> cast;          // los guardianes, barajados
++    std::uint64_t banner_free = 0;       // cuando puede salir el aviso siguiente
++    unsigned current = 0, event = 0;     // el piso y su evento
++    std::array<unsigned, 4> foes{};      // cada piso suma un nivel a uno de los buffs enemigos, para toda la incursion
++    std::array<std::uint16_t, kActors> last_life{}, whole{}, scaled{};  // de cada objeto: la vida del cuadro anterior; la que tenia antes de ONE HIT KILL; la maxima que le dimos (si es otra, es un enemigo nuevo)
++    std::uint64_t clock = 0;             // cuadros jugados, sin contar la pausa
++    bool open = false;                   // la puerta de salida
++    std::size_t fallen = 0;              // guardianes vencidos
++    unsigned waiting = 0;                // cuadros en la salida sin guardian
++} memory;
++constexpr unsigned kDress = 0x52D680, kDressSize = 0xB0;  // lo que lleva puesto cada jugador: arma en +0x67, KO en +0x30
++// Los jugadores: 0 es 1P y 1 es 2P. Cada uno tiene su personaje, su ficha y su objeto.
++bool duo() { return ld32(0x5211F8) <= 18; }  // 34: sin segundo jugador
++unsigned players() { return duo() ? 2 : 1; }
++unsigned hero(unsigned who = 0) { return std::min(ld32(0x5211F4 + who * 4), 18u); }  // el personaje elegido
++unsigned player_object(unsigned who) {
++    const unsigned object = ld32(0x4F8530 + who * 0x44);
++    return active_actor(object) ? object : 0;
++}
++unsigned knockouts(unsigned who) { return ld16(kDress + 0x30 + who * kDressSize); }
++unsigned all_knockouts() { return knockouts(0) + (duo() ? knockouts(1) : 0); }
++std::string tag(unsigned who) { return !duo() ? "" : who ? "2P  " : "1P  "; }  // de quien es un aviso
++float distance(unsigned who, float x, float z) {
++    const unsigned object = player_object(who);
++    return object ? std::hypot(position(object) - x, position(object + 8) - z) : 1e6f;
++}
++float nearest(float x, float z) { return duo() ? std::min(distance(0, x, z), distance(1, x, z)) : distance(0, x, z); }
++unsigned nearest_player(float x, float z) { return duo() && distance(1, x, z) < distance(0, x, z); }
 +
 +// La torre: cada registro es una batalla de un solo piso de alguno de los castillos (la genera tower.py). Posiciones del mundo; el area, en unidades del archivo.
 +struct Stage {
@@ -4491,16 +4865,16 @@ index 0000000..593e252
 +// El juego carga los modelos de personaje al preparar cada batalla, segun la tabla de tipos (0x1F0750, lista en 0x5E2950); uno sin cargar sale con el cuerpo de Yukimura.
 +// Cada uno cuesta cerca de un mega del monton.
 +void cast_bosses(char *battle, unsigned floor) {
-+    static const std::array<unsigned, 20> shuffled = [] {
-+        std::array<unsigned, 20> all;  // los 19 jugables y Lu Bu, que el juego guarda como el personaje 19
-+        for (unsigned k = 0; k < all.size(); ++k) all[k] = k;
-+        std::shuffle(all.begin(), all.end(), dice());
-+        if (const auto who = test_frame("PS2_PURGATORY_TEST_WHO")) std::iter_swap(all.begin() + 1, std::find(all.begin(), all.end(), static_cast<unsigned>(who) % 20));  // solo pruebas
-+        return all;
-+    }();
++    std::vector<unsigned> &shuffled = memory.cast;
++    if (shuffled.empty()) {
++        shuffled.resize(20);  // los 19 jugables y Lu Bu, que el juego guarda como el personaje 19
++        for (unsigned k = 0; k < shuffled.size(); ++k) shuffled[k] = k;
++        std::shuffle(shuffled.begin(), shuffled.end(), dice());
++        if (const auto who = test_frame("PS2_PURGATORY_TEST_WHO")) std::iter_swap(shuffled.begin() + 1, std::find(shuffled.begin(), shuffled.end(), static_cast<unsigned>(who) % 20));  // solo pruebas
++    }
 +    std::vector<unsigned> order;  // nadie pelea contra si mismo
 +    for (const unsigned who : shuffled)
-+        if (who != hero()) order.push_back(who);
++        if (who != hero() && !(duo() && who == hero(1))) order.push_back(who);
 +    const auto &kSpare = stage.spare;
 +    const auto word = [&](unsigned at) { std::uint32_t v; std::memcpy(&v, battle + at, 4); return v; };
 +    const unsigned units = word(4), rows = units + word(units + 4) + 4, types = units + word(units + 8) + 4;
@@ -4601,16 +4975,10 @@ index 0000000..593e252
 +
 +std::mutex note_lock;
 +std::string note_text;
-+std::atomic<std::uint64_t> end_at{0};  // el cuadro en que se cierra el juego tras caer
++std::string over_text;                 // lo que dice la pantalla de GAME OVER
++std::atomic<std::uint64_t> end_at{0};  // el cuadro en que sale, tras caer
 +
-+// El aviso final va sobre la ventana: la batalla ya termino.
-+void say_last(const std::string &text) {
-+    std::fprintf(stderr, "[purgatory] notice: %s\n", text.c_str());
-+    std::lock_guard hold(note_lock);
-+    note_text = text;
-+}
-+
-+// Los demas salen en la franja donde el juego anuncia el piso, uno tras otro.
++// Los avisos salen en la franja donde el juego anuncia el piso, uno tras otro.
 +std::deque<std::string> banner;
 +bool floor_said = false;
 +unsigned waited = 0;
@@ -4622,7 +4990,7 @@ index 0000000..593e252
 +
 +// 0x181A90 muestra 0x521E6C cuando el bit 4 de 0x35D2E8 esta puesto; tipo 0 y voz -1: solo el texto.
 +void step_banner(std::uint64_t clock) {
-+    static std::uint64_t free_at = 0;
++    std::uint64_t &free_at = memory.banner_free;
 +    // primero el piso, que lo anuncia el juego; luego los nuestros
 +    if (std::memcmp(g_ram + 0x521E6C, "Floor ", 6) == 0 && (ld32(0x35D2E8) & 4u)) floor_said = true, free_at = clock + 150;
 +    if (!floor_said && ++waited < 400) return;
@@ -4677,19 +5045,32 @@ index 0000000..593e252
 +    for (const unsigned at : {0x2C0u, 0x2C3u, 0x2C4u, 0x2C5u, 0x2C6u, 0x2C7u, 0x2C8u, 0x2C9u}) st8(object + at, static_cast<std::uint8_t>(level));
 +}
 +constexpr unsigned kCharged = 0xFFAF8;  // el gancho de 0x15D0D0 da su elemento tambien al golpe normal de este objeto
-+std::string weapon_name(const Weapon &w) {
++std::string weapon_name(const Weapon &w, unsigned who) {
 +    // La tabla de nombres del juego: seis punteros por personaje; los dos ultimos son los rangos 5 y 6.
 +    std::string name;
-+    for (unsigned at = ld32(0x3291E0 + (hero() * 6 + 3 + w.rank) * 4); at >= 0x100000 && at < 0x600000 && name.size() < 24 && ld8(at); ++at) name += static_cast<char>(std::toupper(ld8(at)));
++    for (unsigned at = ld32(0x3291E0 + (hero(who) * 6 + 3 + w.rank) * 4); at >= 0x100000 && at < 0x600000 && name.size() < 24 && ld8(at); ++at) name += static_cast<char>(std::toupper(ld8(at)));
 +    return name + " - " + kElementName[w.element];
 +}
 +struct Incursion {
 +    unsigned best_floor = 0, best_kos = 0, last_floor = 0, last_kos = 0;
++} me;
++
++// Lo de cada jugador: lo que gano para toda la incursion y lo que lleva en este piso.
++struct Fighter {
 +    std::array<unsigned, kUpgrades> level{};
 +    std::array<unsigned, 3> trophy{};  // ataque, defensa y vida ganados a los oficiales, en por ciento
 +    Weapon weapon;
 +    unsigned lives = 0;  // SECOND CHANCE sin usar
-+} me;
++    std::array<unsigned, kUpgrades> here{};        // lo ganado solo por este piso, en niveles
++    std::array<std::uint64_t, kUpgrades> until{};  // hasta cuando dura cada desatado
++    std::array<std::uint16_t, 7> base{};           // sus estadisticas al empezar; cada piso se calculan desde aqui
++    unsigned given = 0;      // la vida maxima que se le puso: si tiene mas, la gano con un objeto
++    unsigned life_left = 0, last_kos = 0, running = 0, musou_left = 0;
++    unsigned fury = 0;       // BERSERK: de 0 (vida llena) a 8 (casi sin vida): hasta x4 de dano
++    unsigned dealt = 0;      // VAMPIRE: vida quitada a los enemigos en el cuadro anterior
++    bool guarded = false;
++};
++std::array<Fighter, 2> team;
 +
 +const char *profile() {
 +    const char *path = std::getenv("PS2_PURGATORY_RECORD");
@@ -4727,23 +5108,29 @@ index 0000000..593e252
 +}
 +
 +void finish(unsigned floor) {
-+    const unsigned kos = ld16(0x52D6B0);
++    const unsigned kos = all_knockouts();
 +    const bool record = floor > me.best_floor || (floor == me.best_floor && kos > me.best_kos);
 +    if (record) me.best_floor = floor, me.best_kos = kos;
 +    me.last_floor = floor, me.last_kos = kos;
 +    save_profile();
-+    say_last("You fell on floor " + std::to_string(floor) + " with " + std::to_string(kos) + " KO" + (record ? "  -  NEW RECORD" : ""));
-+    end_at = frame_count() + 300;
++    const std::string text = std::string(duo() ? "Your team" : "You") + " fell on floor " + std::to_string(floor) + " with " + std::to_string(kos) + " KO\n" +
++                             (record ? "NEW RECORD" : "Record: floor " + std::to_string(me.best_floor) + " with " + std::to_string(me.best_kos) + " KO");
++    std::fprintf(stderr, "[purgatory] f%llu GAME OVER: %s\n", static_cast<unsigned long long>(frame_count()), text.c_str());
++    {
++        std::lock_guard hold(note_lock);
++        over_text = text;
++    }
++    end_at = frame_count() + 240;
 +}
 +
 +// El juego guarda la posicion en varios campos: cambiar solo el primero no lo mueve.
-+void move_player(unsigned player, float x, float z) {
++void move_player(unsigned player, float x, float z, unsigned who = 0) {
 +    for (const unsigned at : {0x0u, 0x10u, 0x20u, 0x50u, 0xB0u, 0x100u, 0x140u}) {
 +        st32(player + at, std::bit_cast<std::uint32_t>(x));
 +        st32(player + at + 8, std::bit_cast<std::uint32_t>(z));
 +    }
-+    st32(0x522820 + mine * 0x70 + 0x10, std::bit_cast<std::uint32_t>(x));
-+    st32(0x522820 + mine * 0x70 + 0x14, std::bit_cast<std::uint32_t>(z));
++    st32(0x522820 + (mine + who) * 0x70 + 0x10, std::bit_cast<std::uint32_t>(x));
++    st32(0x522820 + (mine + who) * 0x70 + 0x14, std::bit_cast<std::uint32_t>(z));
 +}
 +
 +// La altura del suelo segun la cuadricula del castillo (0x242C80): celdas de 200, el segundo byte elige una de 15 alturas.
@@ -4767,11 +5154,12 @@ index 0000000..593e252
 +}
 +
 +// En varios castillos el juego crea al jugador lejos de su inicio, sobre el vacio: se le devuelve a su lugar.
-+void settle(unsigned player) {
++void settle(unsigned player, unsigned who) {
 +    if (std::hypot(position(player) - stage.start[0], position(player + 8) - stage.start[1]) < 1000) return;
-+    const float y = ground(stage.start[0], stage.start[1]);
-+    std::fprintf(stderr, "[purgatory] player at (%.0f,%.0f,%.0f): returns to start (%.0f,%.0f,%.0f)\n", position(player), position(player + 4), position(player + 8), stage.start[0], y, stage.start[1]);
-+    move_player(player, stage.start[0], stage.start[1]);
++    const float aside = who ? 150.0f : 0, x = stage.start[0] - std::cos(stage.start[2]) * aside, z = stage.start[1] + std::sin(stage.start[2]) * aside;  // 2P, al lado
++    const float y = ground(x, z);
++    std::fprintf(stderr, "[purgatory] %splayer at (%.0f,%.0f,%.0f): returns to start (%.0f,%.0f,%.0f)\n", tag(who).c_str(), position(player), position(player + 4), position(player + 8), x, y, z);
++    move_player(player, x, z, who);
 +    if (y < 1e5f)
 +        for (const unsigned at : {0x0u, 0x10u, 0x20u, 0x50u, 0xB0u, 0x100u, 0x140u}) st32(player + at + 4, std::bit_cast<std::uint32_t>(y));
 +}
@@ -4813,12 +5201,16 @@ index 0000000..593e252
 +
 +struct Choice {
 +    std::array<Upgrade, 3> gift{};
-+    Weapon weapon;
++    unsigned element = 0;  // el del arma; el rango es el siguiente al que lleve quien la abra
 +    std::array<std::array<float, 3>, 3> at{};
++    std::array<bool, 3> broken{};
++    std::array<bool, 2> taken{};  // cada jugador abre una; con las de todos, la que quede desaparece
 +    bool open = false;
 +    std::vector<unsigned> done;  // objetos ya rotos en este piso
 +    std::uint64_t since = 0;
 +} choice;
++
++Weapon next_weapon(unsigned who) { return {std::min(team[who].weapon.rank + 1, 2u), choice.element}; }
 +
 +// La unidad guarda el numero de su controlador (0x52D800, de 0x40 bytes), y este el de su objeto en +0x2C.
 +unsigned unit_object(unsigned k) {
@@ -4871,13 +5263,16 @@ index 0000000..593e252
 +    std::array<Upgrade, 7> gifts{kAttack, kDefence, kLife, kMusou, kLeech, kHeal, kFill};
 +    std::shuffle(gifts.begin(), gifts.end(), dice());
 +    gifts[2] = static_cast<Upgrade>(kAttack4 + roll(kWeapon - kAttack4));  // siempre uno desatado contra dos para toda la incursion
-+    if (me.weapon.rank < 2 ? floor >= 3 * (me.weapon.rank + 1) || (floor > 1 && roll(5) == 0) : roll(5) == 0) {
++    const unsigned rank = duo() ? std::min(team[0].weapon.rank, team[1].weapon.rank) : team[0].weapon.rank;
++    if (rank < 2 ? floor >= 3 * (rank + 1) || (floor > 1 && roll(5) == 0) : roll(5) == 0) {
 +        gifts[1] = kWeapon;
-+        choice.weapon = {std::min(me.weapon.rank + 1, 2u), 1 + (me.weapon.element + roll(3)) % 4};
++        choice.element = 1 + (team[0].weapon.element + roll(3)) % 4;
 +    }
 +    if (const auto forced = test_frame("PS2_PURGATORY_TEST_GIFT")) {  // solo pruebas
 +        gifts[0] = static_cast<Upgrade>(forced % kUpgrades);
-+        if (gifts[0] == kWeapon) choice.weapon = {std::min(me.weapon.rank + 1, 2u), 1 + roll(4)}; if (const auto e = test_frame("PS2_PURGATORY_TEST_ELEMENT"); e && gifts[0] == kWeapon) choice.weapon.element = static_cast<unsigned>(e);
++        if (gifts[0] == kWeapon) choice.element = 1 + roll(4);
++        if (const auto e = test_frame("PS2_PURGATORY_TEST_ELEMENT"); e && gifts[0] == kWeapon) choice.element = static_cast<unsigned>(e);
++        if (duo()) gifts[1] = gifts[0];
 +    } else std::shuffle(gifts.begin(), gifts.begin() + 3, dice());
 +    const auto &start = stage.start;
 +    for (int k = 0; k < 3; ++k) {
@@ -4919,10 +5314,19 @@ index 0000000..593e252
 +    for (const unsigned at : {0x04u, 0x14u, 0x54u}) st32(prop + at, std::bit_cast<std::uint32_t>(position(prop + at) + y));
 +}
 +
-+struct Broken { bool permanent; Upgrade gift; };
++struct Broken { unsigned who; bool permanent; Upgrade gift; };
++
++// Quien rompio un objeto: el juego (0x2422C0) pone un bit por jugador en el primer byte de los datos del objeto al golpearlo.
++unsigned breaker(unsigned prop) {
++    if (!duo()) return 0;
++    const unsigned data = ld32(prop + 0x70), hits = data && data < kRamSize - 4 ? ld8(data) & 3u : 0;
++    if (hits == 1 || hits == 2) return hits - 1;
++    if (hits == 3 && choice.taken[0] != choice.taken[1]) return choice.taken[0];
++    return nearest_player(position(prop + 0x50), position(prop + 0x58));
++}
 +
 +// Lo que se rompio en este cuadro.
-+std::vector<Broken> step_props(unsigned player) {
++std::vector<Broken> step_props() {
 +    static const auto pick = test_frame("PS2_PURGATORY_TEST_BOX");  // solo pruebas: rompe el primero tantos cuadros despues
 +    static const bool loot = enabled("PS2_PURGATORY_TEST_LOOT");  // solo pruebas: los objetos sueltan ITEM y WEAPON
 +    std::vector<Broken> found;
@@ -4935,42 +5339,46 @@ index 0000000..593e252
 +    for (unsigned k = 0; k < count; ++k) {
 +        const unsigned prop = pool_at + k * 0x90;
 +        if (ld16(prop + 0x6C) != kPropType || ld8(prop + 0x74) != 1 || std::find(choice.done.begin(), choice.done.end(), k) != choice.done.end()) continue;
-+        const float far = std::hypot(position(prop + 0x50) - position(player), position(prop + 0x58) - position(player + 8));
-+        if (k < 3 && choice.open && far > 450 && !pick) {  // solo si aun asi la rompen de lejos: vuelve con su choque
++        const unsigned who = breaker(prop);
++        const float far = distance(who, position(prop + 0x50), position(prop + 0x58));
++        if (k < 3 && choice.open && !pick && (choice.taken[who] || far > 450)) {  // la segunda de un mismo jugador, o rota de lejos: vuelve con su choque
 +            st8(prop + 0x74, 0);
 +            st8(prop + 0x76, 0x08);
-+            if (const unsigned toughness = ld32(prop + 0x70); toughness && toughness < kRamSize - 4) st16(toughness + 2, 1);
++            if (const unsigned data = ld32(prop + 0x70); data && data < kRamSize - 4) st8(data, 0), st16(data + 2, 1);
 +            st32(prop + 0x54, 0);
-+            std::fprintf(stderr, "[purgatory] f%llu chest %u broken from afar (%.0f): restored\n", static_cast<unsigned long long>(frame), k + 1, far);
++            std::fprintf(stderr, "[purgatory] f%llu %schest %u %s (%.0f): restored\n", static_cast<unsigned long long>(frame), tag(who).c_str(), k + 1, choice.taken[who] ? "is a second choice" : "broken from afar", far);
 +            continue;
 +        }
 +        choice.done.push_back(k);
 +        if (k < 3) {
 +            if (!choice.open) continue;
++            choice.taken[who] = choice.broken[k] = true;
++            found.push_back({who, true, choice.gift[k]});
++            std::fprintf(stderr, "[purgatory] f%llu %sopened chest %u\n", static_cast<unsigned long long>(frame), tag(who).c_str(), k + 1);
++            if (duo() && !(choice.taken[0] && choice.taken[1])) continue;
 +            choice.open = false;
-+            found.push_back({true, choice.gift[k]});
 +            for (unsigned other = 0; other < 3; ++other)
-+                if (other != k) {
++                if (!choice.broken[other]) {
 +                    choice.done.push_back(other);
 +                    sink(pool_at + other * 0x90, 3000);
 +                }
 +        } else {
 +            static constexpr std::array<Upgrade, 3> kChest{kAttack, kDefence, kLeech};
 +            static constexpr std::array<Upgrade, 4> kBarrel{kLife, kMusou, kHeal, kFill};
-+            if (roll(10) < 3) found.push_back({false, static_cast<Upgrade>(kAttack4 + roll(kWeapon - kAttack4))});
-+            else found.push_back({false, ld16(prop + 0x64) >= 17 ? kChest[roll(3)] : kBarrel[roll(4)]});
++            if (roll(10) < 3) found.push_back({who, false, static_cast<Upgrade>(kAttack4 + roll(kWeapon - kAttack4))});
++            else found.push_back({who, false, ld16(prop + 0x64) >= 17 ? kChest[roll(3)] : kBarrel[roll(4)]});
 +        }
 +    }
 +    return found;
 +}
 +
-+// Los letreros de los tres objetos y la columna del HUD.
-+void show(unsigned player, const std::vector<ps2::purgatory::Line> &lines, const std::vector<ps2::purgatory::Line> &paused) {
++// Los letreros que ve un jugador: los de los tres objetos, hasta que abre el suyo, y los de los enemigos.
++std::vector<ps2::purgatory::Label> labels_for(unsigned who, unsigned player) {
 +    std::vector<ps2::purgatory::Label> labels;
-+    if (choice.open)
++    if (choice.open && !choice.taken[who])
 +        for (int k = 0; k < 3; ++k) {
 +            const auto &at = choice.at[k];
-+            labels.push_back({at[0], at[1] - 165, at[2], std::hypot(at[0] - position(player), at[2] - position(player + 8)) < 230, choice.gift[k] == kWeapon ? weapon_name(choice.weapon) : kUpgradeName[choice.gift[k]]});
++            if (!choice.broken[k]) labels.push_back({at[0], at[1] - 165, at[2], std::hypot(at[0] - position(player), at[2] - position(player + 8)) < 230, choice.gift[k] == kWeapon ? weapon_name(next_weapon(who), who) : kUpgradeName[choice.gift[k]]});
 +        }
 +    const auto over = [&](unsigned unit, const std::string &text) {
 +        const unsigned object = unit_object(unit);
@@ -4989,7 +5397,7 @@ index 0000000..593e252
 +    }
 +    if (std::all_of(keepers.begin(), keepers.end(), [](const Guardian &g) { return unit_beaten(g.unit); }))
 +        if (const float far = std::hypot(stage.exit[0] - position(player), stage.exit[1] - position(player + 8)); far < 2400) labels.push_back({stage.exit[0], -230, stage.exit[1], far < 600, "NEXT FLOOR"});
-+    ps2::purgatory::set_scene(labels, lines, paused);
++    return labels;
 +}
 +
 +// --- Escenas de los generales jugables, al encontrarlos y al vencerlos: camara propia, accion lenta y una frase suya con voz (de sus batallas de historia) ---
@@ -5030,7 +5438,8 @@ index 0000000..593e252
 +    bool fall = false;
 +    std::uint64_t since = 0, last = 0;
 +    float x = 0, y = 0, z = 0, angle = 0;
-+    unsigned life = 0, object = 0;  // la del jugador al empezar; el general
++    std::array<unsigned, 2> life{};  // la de cada jugador al empezar
++    unsigned object = 0;             // el general
 +    std::vector<std::pair<unsigned, unsigned>> still{};  // las tareas detenidas en este cuadro: lugar y funcion
 +} scene;
 +constexpr unsigned kSceneTime = 210;
@@ -5046,7 +5455,9 @@ index 0000000..593e252
 +    scene = {};
 +}
 +void begin_scene(unsigned who, bool fall, unsigned object, unsigned player) {
-+    scene = {who, fall, frame_count(), 0, position(object), position(object + 4), position(object + 8), 0, ld16(player + 0x272), object};
++    scene = {who, fall, frame_count(), 0, position(object), position(object + 4), position(object + 8), 0, {}, object};
++    for (unsigned who = 0; who < players(); ++who)
++        if (const unsigned one = player_object(who)) scene.life[who] = ld16(one + 0x272);
 +    scene.angle = std::atan2(position(player) - scene.x, position(player + 8) - scene.z);
 +    const Speech &speech = fall ? kSpeech[who - 1].fall : kSpeech[who - 1].meet;
 +    std::memcpy(g_ram + 0x521E6C, speech.text, std::strlen(speech.text) + 1);
@@ -5058,7 +5469,7 @@ index 0000000..593e252
 +    std::fprintf(stderr, "[purgatory] f%llu scene: %u %s\n", static_cast<unsigned long long>(scene.since), who, fall ? "falls" : "appears");
 +}
 +// Una vez por cuadro; verdadero mientras dura.
-+bool step_scene(unsigned player) {
++bool step_scene() {
 +    if (!scene.who) return false;
 +    const auto now = frame_count();
 +    if (now == scene.last) return true;
@@ -5074,7 +5485,8 @@ index 0000000..593e252
 +        for (unsigned at = kTasks; at < kTasks + 30 * 4; at += 4)
 +            if (const unsigned task = ld32(at); task && std::find(still.begin(), still.end(), task) != still.end()) scene.still.push_back({at, task}), st32(at, 0);
 +    }
-+    if (ld16(player + 0x272) < scene.life) st16(player + 0x272, static_cast<std::uint16_t>(scene.life));
++    for (unsigned who = 0; who < players(); ++who)
++        if (const unsigned one = player_object(who); one && ld16(one + 0x272) < scene.life[who]) st16(one + 0x272, static_cast<std::uint16_t>(scene.life[who]));
 +    if (active_actor(scene.object) && std::hypot(position(scene.object) - scene.x, position(scene.object + 8) - scene.z) < 400) {  // lo sigue con suavidad
 +        scene.x += (position(scene.object) - scene.x) * 0.2f;
 +        scene.y += (position(scene.object + 4) - scene.y) * 0.2f;
@@ -5090,9 +5502,9 @@ index 0000000..593e252
 +bool leave = false;  // el jugador esta en la salida abierta
 +void run(unsigned floor, unsigned state, unsigned player) {
 +    leave = false;
-+    static unsigned current = 0;
-+    static unsigned event = kCalm;
-+    static std::array<unsigned, kMutators> foes;  // cada piso suma un nivel a uno de los buffs enemigos, para toda la incursion
++    unsigned &current = memory.current, &event = memory.event;
++    static_assert(kMutators == 4);
++    auto &foes = memory.foes;
 +    const auto foe_life = [&] { return 1 + 0.3f * foes[kVigor]; };
 +    // Cada piso los enemigos pegan un decimo mas: x1, x1.1, x1.2... El dano va con el cuadrado del ataque.
 +    const float power = 1 + 0.1f * (std::max(floor, 1u) - 1);
@@ -5100,63 +5512,57 @@ index 0000000..593e252
 +    const auto foe_guard = [&] { return 1 + 0.15f * foes[kArmor]; };
 +    static constexpr unsigned kHits[]{0x27A, 0x27E, 0x292}, kGuards[]{0x27C, 0x290, 0x294};
 +    static constexpr float kRage = 1.25f;
-+    static std::array<std::uint16_t, kActors> last_life;
-+    static std::array<std::uint16_t, kActors> whole;  // la vida que tenia cada enemigo antes de ONE HIT KILL
-+    static std::array<std::uint16_t, kActors> scaled;  // la vida maxima que dimos a cada objeto: si es otra, es un enemigo nuevo
++    auto &last_life = memory.last_life, &whole = memory.whole, &scaled = memory.scaled;
 +    static constexpr std::array<unsigned, 7> kStats{0x270, 0x27A, 0x27E, 0x292, 0x27C, 0x290, 0x294};  // vida maxima, ataques, defensas
 +    // El dano es (ataque / defensa)^2: con lo de nivel 0 (64 y 60) un soldado de CHAOS (159 y 130) pega x7 y recibe x0.24. Asi una cadena entera derriba a un soldado.
 +    static constexpr std::array<unsigned, 7> kFloorStats{200, 260, 260, 260, 150, 150, 150};
-+    static std::array<std::uint16_t, 7> base;  // los del jugador al empezar; cada piso se calculan desde aqui
-+    static unsigned given = 0;  // la vida maxima que se le puso: si tiene mas, la gano con un objeto
-+    static unsigned life_left = 0, last_kos = 0;
 +    if (end_at) return;
 +    if (state != 12) {
-+        ps2::purgatory::set_scene({}, {});
++        ps2::purgatory::set_scene({});
 +        if (scene.who) end_scene();
 +        if (current && state != 9 && state != 11) finish(floor);  // 1: el jugador cayo; 6: salio de la batalla
 +        return;
 +    }
 +    if (!player) return;
 +    // La cadena de golpes la decide el arma equipada (byte 6 de su fila; 4, 5 o 6): 6 abre los 8 golpes y todas las cargas, sin mas fuerza.
-+    if (const unsigned arms = ld32(0x35D29C) + ld8(kDress + 0x67) * 16; arms >= 0x100000 && arms < 0x2000000 - 16 && g_ram[arms + 6] >= 4 && g_ram[arms + 6] < 6) g_ram[arms + 6] = 6;
-+    const unsigned kos = ld16(0x52D6B0);
-+    static std::array<unsigned, kUpgrades> here;  // lo ganado solo por este piso, en niveles
-+    const auto total = [&](unsigned kind) { return me.level[kind] + here[kind]; };
-+    static std::uint64_t clock = 0;  // cuadros jugados, sin contar la pausa
-+    static std::array<std::uint64_t, kUpgrades> until;  // hasta cuando dura cada desatado
-+    static unsigned running = 0, musou_left = 0;
-+    static bool open = false;
-+    static unsigned fury = 0;    // BERSERK: de 0 (vida llena) a 8 (casi sin vida): hasta x4 de dano
-+    static unsigned dealt = 0;   // VAMPIRE: vida quitada a los enemigos en el cuadro anterior
-+    if (step_scene(player)) {
-+        ps2::purgatory::set_scene({}, {});
++    for (unsigned who = 0; who < players(); ++who)
++        if (const unsigned arms = ld32(0x35D29C) + ld8(kDress + who * kDressSize + 0x67) * 16; arms >= 0x100000 && arms < 0x2000000 - 16 && g_ram[arms + 6] >= 4 && g_ram[arms + 6] < 6) g_ram[arms + 6] = 6;
++    std::vector<unsigned> here_now;  // los jugadores con objeto en este cuadro
++    for (unsigned who = 0; who < players(); ++who)
++        if (player_object(who)) here_now.push_back(who);
++    std::uint64_t &clock = memory.clock;
++    bool &open = memory.open;
++    if (step_scene()) {
++        ps2::purgatory::set_scene({});
 +        return;
 +    }
 +    if (!ps2::purgatory::paused()) ++clock;
-+    const auto on = [&](unsigned kind) { return until[kind] > clock; };
-+    const auto apply = [&] {
-+        for (std::size_t k = 0; k < base.size(); ++k) {
++    const auto on = [&](const Fighter &f, unsigned kind) { return f.until[kind] > clock; };
++    const auto total = [](const Fighter &f, unsigned kind) { return f.level[kind] + f.here[kind]; };
++    const auto apply = [&](unsigned who) {
++        Fighter &f = team[who];
++        const unsigned object = player_object(who);
++        for (std::size_t k = 0; k < f.base.size(); ++k) {
 +            const unsigned kind = k == 0 ? kLife : k < 4 ? kAttack : kDefence;
-+            const float factor = (1 + 0.1f * total(kind) + 0.01f * me.trophy[kind]) * (event == kSuddenDeath && kind == kAttack ? 5 : 1) *
-+                                 (kind == kAttack ? (on(kOneHit) ? 12 : (on(kAttack8) ? 2.83f : on(kAttack4) ? 2 : 1) * (on(kGlass) ? 2.24f : 1) * (on(kBerserk) ? 1 + 0.125f * fury : 1)) : kind == kDefence ? (on(kDefence8) ? 2.83f : on(kDefence4) ? 2 : 1) * (on(kGlass) ? 0.71f : 1) : 1);  // el dano va con el cuadrado
-+            st16(player + kStats[k], static_cast<std::uint16_t>(std::clamp(base[k] * factor, 1.0f, k == 0 ? 4000.0f : 9999.0f)));
++            const float factor = (1 + 0.1f * total(f, kind) + 0.01f * f.trophy[kind]) * (event == kSuddenDeath && kind == kAttack ? 5 : 1) *
++                                 (kind == kAttack ? (on(f, kOneHit) ? 12 : (on(f, kAttack8) ? 2.83f : on(f, kAttack4) ? 2 : 1) * (on(f, kGlass) ? 2.24f : 1) * (on(f, kBerserk) ? 1 + 0.125f * f.fury : 1)) : kind == kDefence ? (on(f, kDefence8) ? 2.83f : on(f, kDefence4) ? 2 : 1) * (on(f, kGlass) ? 0.71f : 1) : 1);  // el dano va con el cuadrado
++            st16(object + kStats[k], static_cast<std::uint16_t>(std::clamp(f.base[k] * factor, 1.0f, k == 0 ? 4000.0f : 9999.0f)));
 +        }
-+        given = ld16(player + kStats[0]);
++        f.given = ld16(object + kStats[0]);
 +    };
-+    const auto heal = [&](unsigned percent) {
-+        const unsigned most = ld16(player + 0x270) * 16u;
-+        life_left = std::clamp(life_left + most * percent / 100, 16u, most);
-+        st16(player + 0x272, static_cast<std::uint16_t>(life_left));
-+    };
-+    const auto heal_units = [&](unsigned units) {
-+        life_left = std::min(life_left + units, ld16(player + 0x270) * 16u);
-+        st16(player + 0x272, static_cast<std::uint16_t>(life_left));
++    const auto heal = [&](unsigned who, unsigned percent) {
++        const unsigned object = player_object(who), most = ld16(object + 0x270) * 16u;
++        team[who].life_left = std::clamp(team[who].life_left + most * percent / 100, 16u, most);
++        st16(object + 0x272, static_cast<std::uint16_t>(team[who].life_left));
 +    };
 +    if (floor != current) {
 +        if (!current) {
 +            load_profile();
-+            for (std::size_t k = 0; k < base.size(); ++k) base[k] = static_cast<std::uint16_t>(std::max<unsigned>(ld16(player + kStats[k]), kFloorStats[k]));
-+            life_left = kFloorStats[0] * 16;
++            for (const unsigned who : here_now) {
++                Fighter &f = team[who];
++                for (std::size_t k = 0; k < f.base.size(); ++k) f.base[k] = static_cast<std::uint16_t>(std::max<unsigned>(ld16(player_object(who) + kStats[k]), kFloorStats[k]));
++                f.life_left = kFloorStats[0] * 16;
++            }
 +        }
 +        current = floor;
 +        if (static const bool where = enabled("PS2_PURGATORY_TEST_WHERE"); where)  // solo pruebas: cada unidad y su fila
@@ -5165,7 +5571,7 @@ index 0000000..593e252
 +                std::fprintf(stderr, "[row] %u side %u role %u,%u state %u row %u,%u world %.0f,%.0f\n", k, static_cast<unsigned>(ld8(row + 1)), static_cast<unsigned>(ld8(row + 16)), static_cast<unsigned>(ld8(row + 17)), static_cast<unsigned>(ld8(row + 19)),
 +                             static_cast<unsigned>(ld16(row + 2)), static_cast<unsigned>(ld16(row + 4)), position(unit + 0x10), position(unit + 0x14));
 +            }
-+        settle(player);
++        for (const unsigned who : here_now) settle(player_object(who), who);
 +        open_doors(false);
 +        if (static const bool doors = enabled("PS2_PURGATORY_TEST_DOORS"); doors) {  // solo pruebas: puertas del piso y sus objetos
 +            const unsigned table = ld32(0x69B948), count = std::min(ld32(0x69B940), 400u), objects = ld32(0x35D3E0), total = ld16(0x35D3E4);
@@ -5203,21 +5609,18 @@ index 0000000..593e252
 +                std::fprintf(stderr, "[ground] %s\n", row.c_str());
 +            }
 +        }
-+        last_kos = kos;
 +        scaled.fill(0);
 +        whole.fill(0);
 +        last_life.fill(0);
 +        rage.fill(0);
-+        here.fill(0);
-+        until.fill(0);
++        for (const unsigned who : here_now) team[who].last_kos = knockouts(who), team[who].here.fill(0), team[who].until.fill(0);
 +        open = false;
 +        const unsigned mutator = floor == 1 ? kNone : 1 + roll(kMutators - 1);
 +        if (mutator) ++foes[mutator];
 +        event = floor > 1 && roll(4) == 0 ? 1 + roll(2) : kCalm;
 +        st32(0x521438, 0);  // el limite de 35 minutos es por piso
-+        apply();
 +        const bool rest = floor > 1 && floor % 5 == 1;
-+        heal(rest ? 30 : 0);
++        for (const unsigned who : here_now) apply(who), heal(who, rest ? 30 : 0);
 +        find_officers();
 +        std::fprintf(stderr, "[purgatory] floor %u, castle %u.%u: %zu officers, %zu guardians, weapon %u, enemy damage x%.1f\n", floor, static_cast<unsigned>(stage.castle), static_cast<unsigned>(stage.block), officers.size(), keepers.size(), static_cast<unsigned>(ld8(kBossRank)) + 1, power);
 +        for (const Guardian &g : keepers) std::fprintf(stderr, "[purgatory] guardian %u in unit %u with %s\n", g.who, g.unit, kGiftName[g.gift]);
@@ -5233,23 +5636,29 @@ index 0000000..593e252
 +        if (mutator) say(std::string("Enemies grow stronger: ") + kMutatorName[mutator] + " " + std::to_string(foes[mutator]));
 +        if (event || rest) say(std::string(kEventName[event]) + (event && rest ? "  -  " : "") + (rest ? "Life +30%" : ""));
 +    }
-+    if (const unsigned most = ld16(player + kStats[0]); most > given) base[0] = static_cast<std::uint16_t>(base[0] + most - given), given = most;
-+    for (const auto &[permanent, given_gift] : step_props(player)) {
++    // Todo lo que gana uno es de los dos: si cae cualquiera, se acaba.
++    for (const unsigned who : here_now)
++        if (const unsigned most = ld16(player_object(who) + kStats[0]), given = team[who].given; most > given) {
++            for (const unsigned one : here_now) team[one].base[0] = static_cast<std::uint16_t>(team[one].base[0] + most - given);
++            team[who].given = most;
++            for (const unsigned one : here_now) if (one != who) apply(one);
++        }
++    for (const auto &[opener, permanent, given_gift] : step_props()) {
 +        Upgrade gift = given_gift;
 +        if (gift == kRoulette) {
 +            gift = static_cast<Upgrade>(kAttack4 + roll(kRoulette - kAttack4));
 +            say(std::string("ROULETTE  -  ") + kUpgradeName[gift]);
 +        }
 +        if (gift == kSecond) {
-+            ++me.lives;
-+            say("SECOND CHANCE  -  you will survive one fatal blow");
-+            std::fprintf(stderr, "[purgatory] SECOND CHANCE: %u\n", me.lives);
++            for (const unsigned who : here_now) ++team[who].lives;
++            say(duo() ? "SECOND CHANCE  -  each of you will survive one fatal blow" : "SECOND CHANCE  -  you will survive one fatal blow");
++            std::fprintf(stderr, "[purgatory] SECOND CHANCE: %u\n", team[0].lives);
 +            continue;
 +        }
 +        if (gift == kCursed) {  // dos mejoras dobles para toda la incursion, y los enemigos suben un nivel
 +            const unsigned one = roll(3), two = (one + 1 + roll(2)) % 3, worse = 1 + roll(kMutators - 1);
-+            me.level[one] += 2, me.level[two] += 2, ++foes[worse];
-+            apply();
++            ++foes[worse];
++            for (const unsigned who : here_now) team[who].level[one] += 2, team[who].level[two] += 2, apply(who);
 +            static const char *const kPart[] = {"Attack", "Defense", "Life"};
 +            say(std::string("CURSED CHEST  -  ") + kPart[one] + " and " + kPart[two] + " +20%");
 +            say(std::string("The curse: enemy ") + kMutatorName[worse] + " " + std::to_string(foes[worse]));
@@ -5259,62 +5668,79 @@ index 0000000..593e252
 +        const bool instant = gift == kHeal || gift == kFill;
 +        if (wild(gift)) {
 +            const unsigned seconds = kSeconds[gift - kAttack4];
-+            until[gift] = seconds ? std::max(until[gift], clock) + seconds * 60 : ~0ull;
++            for (const unsigned who : here_now) {
++                auto &until = team[who].until[gift];
++                until = seconds ? std::max(until, clock) + seconds * 60 : ~0ull;
++            }
 +            say(std::string(kUpgradeName[gift]) + (seconds ? "  -  " + std::to_string(seconds) + " seconds" : "  -  this floor only"));
 +            std::fprintf(stderr, "[purgatory] unleashed %s\n", kUpgradeName[gift]);
 +            continue;
 +        }
-+        if (gift == kWeapon) {  // la fuerza y el elemento ya; el modelo, al crear al jugador en el piso siguiente
-+            const unsigned was = me.weapon.rank;
-+            me.weapon = choice.weapon;
-+            static constexpr unsigned kForce[3]{0, 73, 108}, kGuard[3]{0, 38, 50}, kBody[3]{0, 50, 70};
-+            for (unsigned k = 0; k < 7; ++k) {
-+                const auto &gain = k == 0 ? kBody : k < 4 ? kForce : kGuard;
-+                base[k] = static_cast<std::uint16_t>(base[k] + gain[me.weapon.rank] - gain[was]);
++        if (gift == kWeapon) {  // la fuerza y el elemento ya; el modelo, al crear al jugador en el piso siguiente. A cada uno, la de su personaje
++            for (const unsigned who : here_now) {
++                Fighter &f = team[who];
++                const unsigned was = f.weapon.rank;
++                f.weapon = next_weapon(who);
++                static constexpr unsigned kForce[3]{0, 73, 108}, kGuard[3]{0, 38, 50}, kBody[3]{0, 50, 70};
++                for (unsigned k = 0; k < 7; ++k) {
++                    const auto &gain = k == 0 ? kBody : k < 4 ? kForce : kGuard;
++                    f.base[k] = static_cast<std::uint16_t>(f.base[k] + gain[f.weapon.rank] - gain[was]);
++                }
++                apply(who);
++                heal(who, 20);
++                std::fprintf(stderr, "[purgatory] %sweapon %s\n", tag(who).c_str(), weapon_name(f.weapon, who).c_str());
 +            }
-+            apply();
-+            heal(20);
-+            say("New weapon: " + weapon_name(me.weapon) + "  -  rank " + std::to_string(me.weapon.rank + 4));
-+            std::fprintf(stderr, "[purgatory] weapon %s\n", weapon_name(me.weapon).c_str());
++            std::string name = weapon_name(team[0].weapon, 0);
++            if (duo()) name = "both players  -  " + name.substr(name.rfind(" - ") + 3);
++            say((duo() ? "New weapons: " : "New weapon: ") + name + "  -  rank " + std::to_string(team[0].weapon.rank + 4));
 +            continue;
 +        }
-+        if (permanent) ++me.level[gift];
-+        else if (!instant) here[gift] += 2;
-+        apply();
-+        if (gift == kLife) heal(permanent ? 10 : 20);
-+        if (gift == kHeal) heal(permanent ? 50 : 30);
-+        if (gift == kFill) st16(player + 0x278, static_cast<std::uint16_t>(ld16(player + 0x276) * 16u));
 +        static const char *const kHere[] = {"ATTACK +20%", "DEFENSE +20%", "MAX LIFE +20%", "MUSOU REGEN +2%", "LIFE PER KO +2%", "HEAL 30%", "FULL MUSOU"};
 +        say(permanent ? std::string(kUpgradeName[gift]) : std::string(kHere[gift]) + (instant ? "" : "  -  this floor only"));
-+        std::fprintf(stderr, "[purgatory] upgrade %s%s: level %u, health %u/%u attack %u defense %u\n", kUpgradeName[gift], permanent ? "" : " (floor)", total(gift), static_cast<unsigned>(ld16(player + 0x272)),
-+                     ld16(player + 0x270) * 16u, static_cast<unsigned>(ld16(player + 0x27A)), static_cast<unsigned>(ld16(player + 0x27C)));
++        for (const unsigned who : here_now) {
++            Fighter &f = team[who];
++            const unsigned object = player_object(who);
++            if (permanent) ++f.level[gift];
++            else if (!instant) f.here[gift] += 2;
++            apply(who);
++            if (gift == kLife) heal(who, permanent ? 10 : 20);
++            if (gift == kHeal) heal(who, permanent ? 50 : 30);
++            if (gift == kFill) st16(object + 0x278, static_cast<std::uint16_t>(ld16(object + 0x276) * 16u));
++            std::fprintf(stderr, "[purgatory] %supgrade %s%s: level %u, health %u/%u attack %u defense %u\n", tag(who).c_str(), kUpgradeName[gift], permanent ? "" : " (floor)", total(f, gift), static_cast<unsigned>(ld16(object + 0x272)),
++                         ld16(object + 0x270) * 16u, static_cast<unsigned>(ld16(object + 0x27A)), static_cast<unsigned>(ld16(object + 0x27C)));
++        }
 +    }
-+    {
++    for (const unsigned who : here_now) {
++        Fighter &f = team[who];
++        const unsigned object = player_object(who);
 +        unsigned now = 0;
-+        for (unsigned k = kAttack4; k < kSecond; ++k) now |= on(k) ? 1u << k : 0;
-+        const unsigned most = ld16(player + 0x270) * 16u, rage_now = most ? std::min(8u, (most - std::min<unsigned>(ld16(player + 0x272), most)) * 9 / most) : 0;
-+        if (now != running || (on(kBerserk) && rage_now != fury)) running = now, fury = rage_now, apply();
++        for (unsigned k = kAttack4; k < kSecond; ++k) now |= on(f, k) ? 1u << k : 0;
++        const unsigned most = ld16(object + 0x270) * 16u, rage_now = most ? std::min(8u, (most - std::min<unsigned>(ld16(object + 0x272), most)) * 9 / most) : 0;
++        if (now != f.running || (on(f, kBerserk) && rage_now != f.fury)) f.running = now, f.fury = rage_now, apply(who);
 +    }
-+    for (Officer &o : officers) {
++    for (Officer &o : officers) {  // a cada jugador le toca su parte
 +        if (o.paid || !unit_beaten(o.unit)) continue;
 +        o.paid = true;
-+        me.trophy[o.gift] += kTrophy;
-+        apply();
-+        if (o.gift == kLife) heal(kTrophy);
++        for (const unsigned who : here_now) {
++            team[who].trophy[o.gift] += kTrophy;
++            apply(who);
++            if (o.gift == kLife) heal(who, kTrophy);
++        }
 +        static const char *const kWon[] = {"ATTACK +", "DEFENSE +", "MAX LIFE +"};
 +        say(std::string("Officer defeated  -  ") + kWon[o.gift] + std::to_string(kTrophy) + "% for the whole run");
-+        std::fprintf(stderr, "[purgatory] officer %u defeated: %s%u%%\n", o.unit, kWon[o.gift], me.trophy[o.gift]);
++        std::fprintf(stderr, "[purgatory] officer %u defeated: %s%u%%\n", o.unit, kWon[o.gift], team[0].trophy[o.gift]);
 +    }
 +    for (Guardian &g : keepers) {
 +        const unsigned object = unit_object(g.unit);
-+        if (!g.who || g.gone || !object || ps2::purgatory::paused() || (ld32(0x35D2E8) & 4u) || !life_left) continue;
++        if (!g.who || g.gone || !object || ps2::purgatory::paused() || (ld32(0x35D2E8) & 4u) || std::any_of(here_now.begin(), here_now.end(), [](unsigned who) { return !team[who].life_left; })) continue;
 +        const bool beaten = unit_beaten(g.unit) || !ld16(object + 0x272) || ld16(object + 0x272) >= 0x8000;
-+        if (!beaten && (g.met || std::hypot(position(object) - position(player), position(object + 8) - position(player + 8)) > 900 || std::abs(position(object + 4) - position(player + 4)) > 200)) continue;
++        const unsigned witness = player_object(nearest_player(position(object), position(object + 8)));
++        if (!beaten && (g.met || nearest(position(object), position(object + 8)) > 900 || std::abs(position(object + 4) - position(witness + 4)) > 200)) continue;
 +        g.met = true, g.gone = beaten;
-+        begin_scene(g.who, beaten, object, player);
++        begin_scene(g.who, beaten, object, witness);
 +        return;
 +    }
-+    static std::size_t fallen = 0;
++    std::size_t &fallen = memory.fallen;
 +    const auto down = static_cast<std::size_t>(std::count_if(keepers.begin(), keepers.end(), [](const Guardian &g) { return unit_beaten(g.unit); }));
 +    if (down > fallen && down < keepers.size()) say("Guardian defeated  -  " + std::to_string(keepers.size() - down) + " left");
 +    fallen = down;
@@ -5325,8 +5751,8 @@ index 0000000..593e252
 +        std::fprintf(stderr, "[purgatory] guardian defeated on floor %u\n", floor);
 +    }
 +    // Si el guardian no llega a aparecer con el jugador ya en la salida, la puerta se abre sola: nadie queda encerrado.
-+    static unsigned waiting = 0;
-+    const bool alone = !open && std::none_of(keepers.begin(), keepers.end(), [](const Guardian &g) { return unit_object(g.unit) && !unit_beaten(g.unit); }) && std::hypot(stage.exit[0] - position(player), stage.exit[1] - position(player + 8)) < 1800;
++    unsigned &waiting = memory.waiting;
++    const bool alone = !open && std::none_of(keepers.begin(), keepers.end(), [](const Guardian &g) { return unit_object(g.unit) && !unit_beaten(g.unit); }) && nearest(stage.exit[0], stage.exit[1]) < 1800;
 +    waiting = alone ? waiting + !ps2::purgatory::paused() : 0;
 +    if (waiting > 600) {
 +        for (const Guardian &g : keepers) {
@@ -5335,111 +5761,149 @@ index 0000000..593e252
 +            st32(at, ld32(at) | 4u);
 +        }
 +    }
-+    leave = open && std::hypot(stage.exit[0] - position(player), stage.exit[1] - position(player + 8)) < 260;  // la salida: purgatory_tick pasa al piso siguiente
++    leave = open && nearest(stage.exit[0], stage.exit[1]) < 260;  // la salida, con que llegue uno: purgatory_tick pasa al piso siguiente
 +    {
 +        using ps2::purgatory::Line;
-+        std::vector<Line> lines;
-+        std::vector<Line> special;
-+        if (me.weapon.rank) special.push_back({weapon_name(me.weapon), Line::kMine});
-+        if (me.lives) special.push_back({std::string("SECOND CHANCE") + (me.lives > 1 ? " x" + std::to_string(me.lives) : ""), Line::kMine});
-+        for (unsigned k = kAttack4; k < kSecond; ++k)
-+            if (on(k)) special.push_back({kUpgradeName[k] + (until[k] == ~0ull ? std::string() : " " + std::to_string((until[k] - clock) / 60 + 1) + "s"), Line::kEvent});
 +        static const char *const kShort[] = {"ATK +", "DEF +", "LIFE +", "MUSOU +", "KO HEAL +"};
-+        for (unsigned k = 0; k <= kLeech; ++k) {
-+            const unsigned each = k <= kLife ? 10 : 1, sum = total(k) * each + (k < 3 ? me.trophy[k] : 0);
-+            if (!sum) continue;
-+            lines.push_back({kShort[k] + std::to_string(sum) + "%", here[k] ? Line::kFloor : Line::kMine});
-+        }
-+        lines.insert(lines.end(), special.begin(), special.end());
++        static const char *const kLong[] = {"Attack +", "Defense +", "Max life +", "Musou regen +", "Life per KO +"};
++        const auto special = [&](unsigned who) {
++            const Fighter &f = team[who];
++            std::vector<Line> out;
++            if (f.weapon.rank) out.push_back({weapon_name(f.weapon, who), Line::kMine});
++            if (f.lives) out.push_back({std::string("SECOND CHANCE") + (f.lives > 1 ? " x" + std::to_string(f.lives) : ""), Line::kMine});
++            for (unsigned k = kAttack4; k < kSecond; ++k)
++                if (on(f, k)) out.push_back({kUpgradeName[k] + (f.until[k] == ~0ull ? std::string() : " " + std::to_string((f.until[k] - clock) / 60 + 1) + "s"), Line::kEvent});
++            return out;
++        };
++        const auto upgrades = [&](unsigned who) {
++            const Fighter &f = team[who];
++            std::vector<Line> out;
++            for (unsigned k = 0; k <= kLeech; ++k)
++                if (const unsigned sum = total(f, k) * (k <= kLife ? 10 : 1) + (k < 3 ? f.trophy[k] : 0)) out.push_back({kShort[k] + std::to_string(sum) + "%", f.here[k] ? Line::kFloor : Line::kMine});
++            for (Line &l : special(who)) out.push_back(std::move(l));
++            return out;
++        };
++        std::vector<Line> foes_now;
 +        const auto foe = [&](const char *name, float factor) {
-+            if (const int more = static_cast<int>(std::lround((factor - 1) * 100)); more > 0) lines.push_back({std::string("ENEMY ") + name + " +" + std::to_string(more) + "%", Line::kEnemy});
++            if (const int more = static_cast<int>(std::lround((factor - 1) * 100)); more > 0) foes_now.push_back({std::string("ENEMY ") + name + " +" + std::to_string(more) + "%", Line::kEnemy});
 +        };
 +        foe("LIFE", foe_life());
 +        foe("ATK", 1 + 0.15f * foes[kFury]);
 +        if (floor > 1) {
 +            char text[32];
 +            std::snprintf(text, sizeof text, "ENEMY DAMAGE x%.1f", power);
-+            lines.push_back({text, Line::kEnemy});
++            foes_now.push_back({text, Line::kEnemy});
 +        }
 +        foe("DEF", foe_guard());
-+        if (event) lines.push_back({kEventName[event], Line::kEvent});
 +        // En la pausa, con mas detalle: lo de toda la incursion, lo de este piso y cuando vuelven a subir los enemigos.
-+        std::vector<Line> paused{{"TOWER FLOOR " + std::to_string(floor), Line::kEvent}, {"YOUR UPGRADES", Line::kEvent}};
-+        static const char *const kLong[] = {"Attack +", "Defense +", "Max life +", "Musou regen +", "Life per KO +"};
-+        for (unsigned k = 0; k <= kLeech; ++k) {
-+            const unsigned each = k <= kLife ? 10 : 1;
-+            if (const unsigned mine = me.level[k] * each + (k < 3 ? me.trophy[k] : 0)) paused.push_back({kLong[k] + std::to_string(mine) + "%", Line::kMine});
-+            if (here[k]) paused.push_back({kLong[k] + std::to_string(here[k] * each) + "% here", Line::kFloor});
-+        }
-+        paused.insert(paused.end(), special.begin(), special.end());
-+        if (paused.size() == 2) paused.push_back({"None yet", Line::kMine});
-+        paused.push_back({"ENEMIES", Line::kEvent});
++        std::vector<Line> paused;
++        if (!duo()) paused.push_back({"TOWER FLOOR " + std::to_string(floor), Line::kEvent});
++        paused.push_back({duo() ? "TEAM UPGRADES" : "YOUR UPGRADES", Line::kEvent});
 +        const auto before = paused.size();
-+        for (const Line &l : lines)
-+            if (l.kind == Line::kEnemy) paused.push_back({l.text.substr(6), l.kind});
-+        if (paused.size() == before) paused.push_back({"No bonus", Line::kEnemy});
++        if (duo()) {  // de dos en dos, para que quepan; lo que solo tiene uno (su arma) lleva su nombre
++            auto all = upgrades(0);
++            const auto other = upgrades(1);
++            const auto only = [](const std::vector<Line> &list, const Line &l) { return std::none_of(list.begin(), list.end(), [&](const Line &m) { return m.text == l.text; }); };
++            std::vector<Line> own;
++            for (const Line &l : other) if (only(all, l)) own.push_back({"2P " + l.text, l.kind});
++            for (Line &l : all) if (only(other, l)) l.text = "1P " + l.text;
++            all.insert(all.end(), own.begin(), own.end());
++            for (std::size_t k = 0; k < all.size(); ++k)
++                if (k + 1 < all.size() && all[k].kind == all[k + 1].kind && all[k].text.size() + all[k + 1].text.size() < 22) paused.push_back({all[k].text + "  " + all[k + 1].text, all[k].kind}), ++k;
++                else paused.push_back(all[k]);
++        } else {
++            const Fighter &f = team[0];
++            for (unsigned k = 0; k <= kLeech; ++k) {
++                const unsigned each = k <= kLife ? 10 : 1;
++                if (const unsigned own = f.level[k] * each + (k < 3 ? f.trophy[k] : 0)) paused.push_back({kLong[k] + std::to_string(own) + "%", Line::kMine});
++                if (f.here[k]) paused.push_back({kLong[k] + std::to_string(f.here[k] * each) + "% here", Line::kFloor});
++            }
++            for (Line &l : special(0)) paused.push_back(std::move(l));
++        }
++        if (paused.size() == before) paused.push_back({"None yet", Line::kMine});
++        if (duo()) paused.push_back({"", Line::kMine});  // otra columna
++        paused.push_back({"ENEMIES", Line::kEvent});
++        for (const Line &l : foes_now) paused.push_back({l.text.substr(6), l.kind});
++        if (foes_now.empty()) paused.push_back({"No bonus", Line::kEnemy});
 +        if (event) paused.push_back({kEventName[event], Line::kEvent});
-+        for (const Guardian &g : keepers) paused.push_back({std::string(g.who ? kBossName[g.who] : "Guardian") + ": " + (unit_beaten(g.unit) ? "defeated" : kGiftName[g.gift]), Line::kEnemy});
++        if (!duo())
++            for (const Guardian &g : keepers) paused.push_back({std::string(g.who ? kBossName[g.who] : "Guardian") + ": " + (unit_beaten(g.unit) ? "defeated" : kGiftName[g.gift]), Line::kEnemy});
 +        if (!officers.empty()) paused.push_back({"Officers " + std::to_string(std::count_if(officers.begin(), officers.end(), [](const Officer &o) { return o.paid; })) + "/" + std::to_string(officers.size()), Line::kMine});
-+        paused.push_back({"+1 buff and +0.1 damage every floor", Line::kEnemy});
-+        // Junto a los tres objetos sus letreros quedan donde va la columna.
-+        const auto &middle = choice.at[1];
-+        if (choice.open && std::hypot(middle[0] - position(player), middle[2] - position(player + 8)) < 700) lines.clear();
-+        show(player, lines, paused);
++        if (!duo()) paused.push_back({"+1 buff and +0.1 damage every floor", Line::kEnemy});
++        std::vector<ps2::purgatory::View> views;
++        for (const unsigned who : here_now) {
++            auto lines = upgrades(who);
++            if (!duo()) lines.insert(lines.end(), foes_now.begin(), foes_now.end());  // en media pantalla no caben: estan en la pausa
++            if (event) lines.push_back({kEventName[event], Line::kEvent});
++            // Junto a los tres objetos sus letreros quedan donde va la columna.
++            if (choice.open && !choice.taken[who] && distance(who, choice.at[1][0], choice.at[1][2]) < 700) lines.clear();
++            views.push_back({labels_for(who, player_object(who)), std::move(lines)});
++        }
++        ps2::purgatory::set_scene(std::move(views), std::move(paused));
 +    }
 +    if (std::memcmp(g_ram + 0x521E6C, "Floor ", 6) == 0) {  // el juego cuenta 1, 2, 1, 2...: su aviso lleva el piso de la torre
-+        const std::string text = "Floor " + std::to_string(floor) + "  -  Break one to choose";
++        const std::string text = "Floor " + std::to_string(floor) + (duo() ? "  -  Break one each" : "  -  Break one to choose");
 +        std::memcpy(g_ram + 0x521E6C, text.c_str(), text.size() + 1);
 +    }
 +    step_banner(clock);
 +    const auto frame = frame_count();
-+    if (static const bool safe = enabled("PS2_PURGATORY_TEST_SAFE"); safe) st16(player + 0x272, static_cast<std::uint16_t>(ld16(player + 0x270) * 16));  // solo pruebas
-+    if (static const auto drain = test_frame("PS2_PURGATORY_TEST_DRAIN"); drain && frame % 30 == 0 && ld16(player + 0x272) > 16) st16(player + 0x272, static_cast<std::uint16_t>(std::max(16, ld16(player + 0x272) - static_cast<int>(drain) * 16)));  // solo pruebas
-+    if (on(kImmortal) && ld16(player + 0x272) < life_left) st16(player + 0x272, static_cast<std::uint16_t>(life_left));
-+    life_left = ld16(player + 0x272);
-+    // Con el bit 0x8000 de +0x2A0 (0x15B408) un golpe mortal deja un punto de vida en vez de derribar.
-+    if (me.lives && life_left && life_left <= 16) {
-+        --me.lives;
-+        heal(50);
-+        until[kImmortal] = std::max(until[kImmortal], clock + 180);
-+        say("SECOND CHANCE!");
-+        std::fprintf(stderr, "[purgatory] f%llu SECOND CHANCE used: health %u\n", static_cast<unsigned long long>(frame), life_left);
-+    }
-+    if (dealt && on(kVampire) && life_left) heal_units(std::max(1u, dealt / 25));  // 4% de lo que quita
-+    dealt = 0;
-+    static bool guarded = false;
-+    if (const bool guard = me.lives || on(kImmortal) || enabled("PS2_PURGATORY_TEST_SAFE"); guard || guarded) {
-+        st32(player + 0x2A0, guard ? ld32(player + 0x2A0) | 0x8000u : ld32(player + 0x2A0) & ~0x8000u);
-+        guarded = guard;
-+    }
-+    const unsigned musou_most = ld16(player + 0x276) * 16u, musou = ld16(player + 0x278);
-+    if (on(kEndless)) st16(player + 0x278, static_cast<std::uint16_t>(musou_most));
-+    else if (on(kLongMusou) && musou < musou_left && musou_left - musou < musou_most / 8) st16(player + 0x278, static_cast<std::uint16_t>(musou + (musou_left - musou + 1) / 2));
-+    if (kos > last_kos && total(kLeech) && life_left && life_left < 0x8000) heal((kos - last_kos) * total(kLeech));
-+    last_kos = kos;
-+    unsigned charge = event == kFever ? ld16(player + 0x276) * 16u / 180 : 0;
-+    if (total(kMusou) && frame % 60 == 0) charge += ld16(player + 0x276) * 16u * total(kMusou) / 100;
-+    if (charge) st16(player + 0x278, static_cast<std::uint16_t>(std::min(ld16(player + 0x278) + charge, ld16(player + 0x276) * 16u)));
-+    musou_left = ld16(player + 0x278);
-+    if (me.weapon.rank) {
-+        enchant(player, me.weapon.element, 100, 1 + me.weapon.rank);
-+        st32(kCharged, frame_count() / 8 % 3 == 0 ? player : 0);  // uno de cada tres golpes normales
-+        // El modelo: el pnach deja cargados los rangos 5 y 6 del personaje (0x1F0300). Hideyoshi (15) guarda aparte el suyo y cambia en el piso siguiente.
-+        const unsigned arm = hero() * 6 + 3 + me.weapon.rank, body = ld8(ld32(0x35D29C) + arm * 16);
-+        if (ld16(player + 0x212) != arm && hero() != 15) {
-+            const bool ready = body >= 0xDE || ld32(0x4F85B0 + body * 0x80 + 8);
-+            std::fprintf(stderr, "[purgatory] weapon model %u -> %u: %s\n", static_cast<unsigned>(ld16(player + 0x212)), arm, ready ? "loaded" : "NOT loaded");
-+            if (ready) {
-+                st16(player + 0x212, static_cast<std::uint16_t>(arm));
-+                if (hero() == 12) st16(player + 0x254, static_cast<std::uint16_t>(3 + me.weapon.rank + 0x48));
++    static const bool safe = enabled("PS2_PURGATORY_TEST_SAFE");           // solo pruebas
++    static const auto drain = test_frame("PS2_PURGATORY_TEST_DRAIN");  // solo pruebas
++    for (const unsigned who : here_now) {
++        Fighter &f = team[who];
++        const unsigned object = player_object(who);
++        if (safe) st16(object + 0x272, static_cast<std::uint16_t>(ld16(object + 0x270) * 16));
++        if (drain && frame % 30 == 0 && ld16(object + 0x272) > 16) st16(object + 0x272, static_cast<std::uint16_t>(std::max(16, ld16(object + 0x272) - static_cast<int>(drain) * 16)));
++        if (on(f, kImmortal) && ld16(object + 0x272) < f.life_left) st16(object + 0x272, static_cast<std::uint16_t>(f.life_left));
++        f.life_left = ld16(object + 0x272);
++        // Con el bit 0x8000 de +0x2A0 (0x15B408) un golpe mortal deja un punto de vida en vez de derribar.
++        if (f.lives && f.life_left && f.life_left <= 16) {
++            --f.lives;
++            heal(who, 50);
++            f.until[kImmortal] = std::max(f.until[kImmortal], clock + 180);
++            say(tag(who) + "SECOND CHANCE!");
++            std::fprintf(stderr, "[purgatory] f%llu %sSECOND CHANCE used: health %u\n", static_cast<unsigned long long>(frame), tag(who).c_str(), f.life_left);
++        }
++        if (f.dealt && on(f, kVampire) && f.life_left) {  // 4% de lo que quita
++            f.life_left = std::min(f.life_left + std::max(1u, f.dealt / 25), ld16(object + 0x270) * 16u);
++            st16(object + 0x272, static_cast<std::uint16_t>(f.life_left));
++        }
++        f.dealt = 0;
++        if (const bool guard = f.lives || on(f, kImmortal) || safe; guard || f.guarded) {
++            st32(object + 0x2A0, guard ? ld32(object + 0x2A0) | 0x8000u : ld32(object + 0x2A0) & ~0x8000u);
++            f.guarded = guard;
++        }
++        const unsigned musou_most = ld16(object + 0x276) * 16u, musou = ld16(object + 0x278), kos = knockouts(who);
++        if (on(f, kEndless)) st16(object + 0x278, static_cast<std::uint16_t>(musou_most));
++        else if (on(f, kLongMusou) && musou < f.musou_left && f.musou_left - musou < musou_most / 8) st16(object + 0x278, static_cast<std::uint16_t>(musou + (f.musou_left - musou + 1) / 2));
++        if (kos > f.last_kos && total(f, kLeech) && f.life_left && f.life_left < 0x8000) heal(who, (kos - f.last_kos) * total(f, kLeech));
++        f.last_kos = kos;
++        unsigned charge = event == kFever ? musou_most / 180 : 0;
++        if (total(f, kMusou) && frame % 60 == 0) charge += musou_most * total(f, kMusou) / 100;
++        if (charge) st16(object + 0x278, static_cast<std::uint16_t>(std::min(ld16(object + 0x278) + charge, musou_most)));
++        f.musou_left = ld16(object + 0x278);
++        if (f.weapon.rank) {
++            enchant(object, f.weapon.element, 100, 1 + f.weapon.rank);
++            // El modelo: el pnach deja cargados los rangos 5 y 6 del personaje de cada jugador (0x1F0300). Hideyoshi (15) guarda aparte el suyo y cambia en el piso siguiente.
++            const unsigned arm = hero(who) * 6 + 3 + f.weapon.rank, body = ld8(ld32(0x35D29C) + arm * 16);
++            if (ld16(object + 0x212) != arm && hero(who) != 15) {
++                const bool ready = body >= 0xDE || ld32(0x4F85B0 + body * 0x80 + 8);
++                std::fprintf(stderr, "[purgatory] %sweapon model %u -> %u: %s\n", tag(who).c_str(), static_cast<unsigned>(ld16(object + 0x212)), arm, ready ? "loaded" : "NOT loaded");
++                if (ready) {
++                    st16(object + 0x212, static_cast<std::uint16_t>(arm));
++                    if (hero(who) == 12) st16(object + 0x254, static_cast<std::uint16_t>(3 + f.weapon.rank + 0x48));
++                }
 +            }
 +        }
 +    }
++    const unsigned turn = frame / 8 % 3;  // uno de cada tres golpes normales, por turnos: el gancho mira un solo objeto
++    st32(kCharged, turn < players() && team[turn].weapon.rank ? player_object(turn) : 0);
++    const bool one_hit = std::any_of(here_now.begin(), here_now.end(), [&](unsigned who) { return on(team[who], kOneHit); });  // los enemigos son de los dos
 +    // Orden 1: ir por el jugador; 2: cuidar su lugar sin moverse. Quien lo tiene cerca deja su puesto y ataca.
 +    for (unsigned k = 0; k < mine && frame % 15 == 0; ++k) {
 +        const unsigned unit = 0x522820 + k * 0x70, object = unit_object(k);
 +        if (!object || ld8(unit + 0x60) != 2 || !enemy(object, player)) continue;
-+        if (std::hypot(position(object) - position(player), position(object + 8) - position(player + 8)) < 1500) st8(unit + 0x60, 1);
++        if (nearest(position(object), position(object + 8)) < 1500) st8(unit + 0x60, 1);
 +    }
 +    std::array<unsigned, 8> posts{};
 +    for (std::size_t k = 0; k < keepers.size() && k < posts.size(); ++k) posts[k] = unit_object(keepers[k].unit);
@@ -5467,7 +5931,7 @@ index 0000000..593e252
 +                         static_cast<unsigned>(ld16(object + 0x270)), attack, static_cast<unsigned>(ld16(object + 0x27A)), defence, static_cast<unsigned>(ld16(object + 0x27C)));
 +        }
 +        // ONE HIT KILL: mientras dura, todos quedan con lo minimo de vida y al acabar recuperan la que tenian.
-+        if (const unsigned life = ld16(object + 0x272); on(kOneHit)) {
++        if (const unsigned life = ld16(object + 0x272); one_hit) {
 +            if (life > 1 && !whole[k]) whole[k] = static_cast<std::uint16_t>(life);
 +            if (life > 1) st16(object + 0x272, 1);
 +        } else {
@@ -5481,7 +5945,7 @@ index 0000000..593e252
 +            if (static const bool hits = enabled("PS2_PURGATORY_TEST_HITS"); hits && now < last_life[k]) {  // solo pruebas: cada golpe y los estados del que lo recibe
 +                std::fprintf(stderr, "[hit] f%llu enemy %u: %u -> %u, states %08X %08X %08X %08X class %u\n", static_cast<unsigned long long>(frame), k, static_cast<unsigned>(last_life[k]), now, ld32(object + 0x258), ld32(object + 0x25C), ld32(object + 0x260), ld32(object + 0x264), static_cast<unsigned>(ld8(object + 0x20F)));
 +            }
-+            if (now < last_life[k]) dealt += last_life[k] - now;
++            if (now < last_life[k]) team[nearest_player(position(object), position(object + 8))].dealt += last_life[k] - now;
 +            if (!now) rage[k] = 0;
 +            if (now > last_life[k] && last_life[k] && !was_whole) {
 +                st16(object + 0x272, last_life[k]);
@@ -5493,7 +5957,7 @@ index 0000000..593e252
 +                rage[k] = clock + 600;
 +            }
 +        }
-+        last_life[k] = on(kOneHit) ? 0 : ld16(object + 0x272);
++        last_life[k] = one_hit ? 0 : ld16(object + 0x272);
 +        if (rage[k] && clock >= rage[k]) {
 +            for (const unsigned at : kHits) multiply(object + at, 1 / kRage, 9999);
 +            for (const unsigned at : kGuards) multiply(object + at, 1 / kRage, 9999);
@@ -5506,16 +5970,31 @@ index 0000000..593e252
 +}
 +
 +// La ventana la llama en cada vuelta: un aviso para mostrar sobre la imagen; cierra el juego un momento despues de caer.
-+bool purgatory_note(std::string &text) {
-+    if (const auto at = end_at.load(); at && frame_count() >= at) {
-+        end_at = ~0ull;
-+        halt("end of run");
-+    }
++// La ventana pregunta en cada pasada; verdadero una sola vez, cuando toca la pantalla de GAME OVER.
++bool purgatory_game_over(std::string &text) {
++    const auto at = end_at.load();
++    if (!at || at == ~0ull || frame_count() < at) return false;
++    end_at = ~0ull;
 +    std::lock_guard hold(note_lock);
-+    if (note_text.empty()) return false;
-+    text.swap(note_text);
-+    note_text.clear();
++    text = over_text;
 +    return true;
++}
++
++// Lo llama el runtime tras volver a la seleccion de personaje (checkpoint_load): la incursion siguiente empieza de cero.
++void purgatory_restart() {
++    ps2::purgatory::set_scene({});
++    memory = {};
++    rage.fill(0);
++    team = {};
++    choice = {};
++    scene = {};
++    keepers.clear();
++    officers.clear();
++    banner.clear();
++    floor_said = leave = order_ready = false;
++    waited = 0;
++    end_at = 0;
++    std::fprintf(stderr, "[purgatory] f%llu RETRY: character selection\n", static_cast<unsigned long long>(frame_count()));
 +}
 +
 +// La frase de victoria 22 de la pausa apunta a la nuestra (los nombres de los ejercitos son texturas).
@@ -5523,17 +6002,21 @@ index 0000000..593e252
 +    static constexpr struct { unsigned at; const char *text; } kTexts[]{{0xFF980, "Conquer the \x1b" "C1Purgatory Castle\x1bR"}};
 +    for (const auto &t : kTexts) std::memcpy(g_ram + t.at, t.text, std::strlen(t.text) + 1);
 +    st32(0x3299A8, 0xFF980);
++    st32(0x34ECF0 + 47 * 24, 10);  // fila libre de la tabla de condiciones {frase, nombres que pide, ...}: la nuestra sin nombres (con nombres de quien no esta, el juego la oculta)
 +}
 +
 +// Lo que lleva puesto el jugador (0x1A2EE0 lo llena, 0x1562C0 y 0x205E50 lo aplican al crearlo).
 +void purgatory_dress() {
 +    static const auto forced = test_frame("PS2_PURGATORY_TEST_WEAPON");  // solo pruebas: rango * 10 + elemento
-+    if (forced) me.weapon = {static_cast<unsigned>(forced / 10), static_cast<unsigned>(forced % 10)};
-+    if (me.weapon.rank && ld8(kDress + 0x6B) != 0) {
-+        st8(kDress + 0x67, static_cast<std::uint8_t>(hero() * 6 + 3 + me.weapon.rank));
-+        st8(kDress + 0x69, static_cast<std::uint8_t>(me.weapon.element));
-+        st8(kDress + 0x6B, 1);  // Musou
-+        st8(kDress + 0x6F, me.weapon.rank == 2 ? 40 : 27);
++    for (unsigned who = 0; who < players(); ++who) {
++        Weapon &weapon = team[who].weapon;
++        const unsigned dress = kDress + who * kDressSize;
++        if (forced) weapon = {static_cast<unsigned>(forced / 10), static_cast<unsigned>(forced % 10)};
++        if (!weapon.rank || ld8(dress + 0x6B) == 0) continue;
++        st8(dress + 0x67, static_cast<std::uint8_t>(hero(who) * 6 + 3 + weapon.rank));
++        st8(dress + 0x69, static_cast<std::uint8_t>(weapon.element));
++        st8(dress + 0x6B, 1);  // Musou
++        st8(dress + 0x6F, weapon.rank == 2 ? 40 : 27);
 +    }
 +    purgatory_texts();
 +}
@@ -5556,6 +6039,7 @@ index 0000000..593e252
 +    for (const auto &[at, bits] : {std::pair{0x35D2C0u, 0xFFu}, {0x35D2C1u, 0xFFu}, {0x35D2C2u, 0x07u}, {0x501353u, 0xF0u}, {0x501354u, 0xFFu}, {0x501355u, 0x7Fu}})
 +        st8(at, static_cast<std::uint8_t>(ld8(at) | bits));
 +    std::fprintf(stderr, "[purgatory] boot: character selection, e144\n");
++    checkpoint(false);  // aqui vuelve RETRY
 +    return true;
 +}
 +
@@ -5764,13 +6248,33 @@ index 0000000..593e252
 +// Los fosos con puas quedan bajo el nivel del piso (y positiva).
 +bool pit(float x, float z) { const float y = ground(x, z); return y > 0 && y < 1e5f; }
 +
++// Solo pruebas: PS2_PURGATORY_TEST_CHESTS=<jugador 1 o 2>:<objeto 1 a 3>:<cuadros desde que empieza el piso>[,...]: lo pone junto al objeto y lo golpea.
++void hit_chests(unsigned object, const char *plan) {
++    const unsigned now = ld32(0x521438), pool_at = ld32(0x35D3E0);
++    unsigned who = 0, chest = 0, at = 0;
++    for (; plan && std::sscanf(plan, "%u:%u:%u", &who, &chest, &at) == 3; plan = std::strchr(plan, ','), plan = plan ? plan + 1 : nullptr) {
++        if (who < 1 || who > 2 || chest < 1 || chest > 3 || object != player_object(who - 1) || now < at || now > at + 70) continue;
++        const unsigned o = pool_at + (chest - 1) * 0x90;
++        const float px = position(o + 0x50), pz = position(o + 0x58), away = std::atan2(stage.start[0] - px, stage.start[1] - pz);
++        if (now == at) move_player(object, px + std::sin(away) * 170, pz + std::cos(away) * 170, who - 1);
++        float angle = std::atan2(px - position(object), pz - position(object + 8));
++        if (angle < 0) angle += 6.2831853f;
++        st32(object + 0x2D8, std::bit_cast<std::uint32_t>(angle));
++        st16(object + 0x2D4, static_cast<std::int16_t>(std::sin(angle) * 110));
++        st16(object + 0x2D6, static_cast<std::int16_t>(std::cos(angle) * 110));
++        if (now > at + 12 && (now - at) % 14 < 4) st32(object + 0x2D0, ld32(object + 0x2D0) | 1u);
++    }
++}
++
 +void purgatory_steer(const Cpu &c) {
++    if (static const char *const plan = enabled("PS2_PURGATORY") ? std::getenv("PS2_PURGATORY_TEST_CHESTS") : nullptr; plan && ld32(0x521460) == kEntry && ld32(0x521430) == 12 && active_actor(c.r[17].w[0])) hit_chests(c.r[17].w[0], plan);
 +    static const bool automatic = enabled("PS2_PURGATORY") && enabled("PS2_PURGATORY_TEST_AUTO");
 +    if (!automatic || ld32(0x521460) != kEntry || ld32(0x521430) != 12) return;
 +    const unsigned player = ld32(0x4F8530);
 +    if (c.r[17].w[0] != player || !active_actor(player)) return;
 +    const float x = position(player), z = position(player + 8);
 +    const auto frame = frame_count();
++    if (const unsigned mate = duo() ? player_object(1) : 0; mate && frame % 60 == 0 && distance(1, x, z) > 500) move_player(mate, x, z, 1);
 +    if (static const bool smash = enabled("PS2_PURGATORY_TEST_SMASH"); smash) {  // golpea cada rompible desde cuatro lados
 +        static unsigned prop = 3, side = 0, clock = 0;
 +        const unsigned pool_at = ld32(0x35D3E0), count = ld16(0x35D3E4);
@@ -5866,10 +6370,10 @@ index 0000000..593e252
 +}
 diff --git a/runtime/src/purgatory_scene.cpp b/runtime/src/purgatory_scene.cpp
 new file mode 100644
-index 0000000..75d4a75
+index 0000000..7f70baf
 --- /dev/null
 +++ b/runtime/src/purgatory_scene.cpp
-@@ -0,0 +1,189 @@
+@@ -0,0 +1,218 @@
 +// Purgatory Castle: los letreros de los objetos y la columna de mejoras, dibujados dentro de la escena del juego justo antes del HUD.
 +// gif.cpp lo pide (note_camera, scene_packet) en el hilo que corre la VU1.
 +#include "purgatory_scene.hpp"
@@ -5885,9 +6389,9 @@ index 0000000..75d4a75
 +namespace ps2::purgatory {
 +namespace {
 +std::mutex g_lock;
-+std::vector<Label> g_labels;
-+std::vector<Line> g_lines, g_paused;
-+std::atomic<bool> g_any{false};
++std::vector<View> g_views;
++std::vector<Line> g_paused;
++std::atomic<bool> g_any{false}, g_split{false};
 +
 +struct Vec { float x, y, z; };
 +struct Color { int r, g, b; };
@@ -5909,10 +6413,14 @@ index 0000000..75d4a75
 +    }
 +};
 +
-+thread_local Camera g_camera{};
++// La imagen entera, la mitad de arriba y la de abajo: el juego las distingue por la altura de su centro.
++struct Frame { float centre; int top, bottom; };  // en lineas de la imagen de 224, que en el GS empieza en 2048 - 112
++constexpr Frame kFrames[]{{2048, 0, 224}, {2048 - 56, 0, 112}, {2048 + 56, 112, 224}};
++thread_local Camera g_cameras[3]{};
 +
 +struct Packet {
 +    std::vector<std::uint8_t> &out;
++    int top = 0, bottom = 0xFFFF;  // lo que se sale de su mitad se recorta
 +    void qword(std::uint64_t low, std::uint64_t high) {
 +        const std::uint64_t q[2]{low, high};
 +        const auto *b = reinterpret_cast<const std::uint8_t *>(q);
@@ -5927,7 +6435,7 @@ index 0000000..75d4a75
 +                      static_cast<std::uint64_t>(alpha) << 24);
 +    }
 +    void vertices(std::uint32_t n) { qword(n | 0x8000u | std::uint64_t{1} << 60, 0x5); }  // n veces XYZ2
-+    void vertex(int x, int y, std::uint32_t z) { qword(static_cast<std::uint32_t>(x) & 0xFFFFu | static_cast<std::uint64_t>(static_cast<std::uint32_t>(y) & 0xFFFFu) << 32, z); }
++    void vertex(int x, int y, std::uint32_t z) { y = std::clamp(y, top, bottom); qword(static_cast<std::uint32_t>(x) & 0xFFFFu | static_cast<std::uint64_t>(static_cast<std::uint32_t>(y) & 0xFFFFu) << 32, z); }
 +};
 +
 +constexpr std::uint64_t kTriangles = 3;  // no SPRITE: el motor los ajusta a pixeles de PS2 y la letra pierde trazos
@@ -5990,7 +6498,7 @@ index 0000000..75d4a75
 +}
 +
 +// Letrero centrado en un punto del mundo, siempre de frente. `size`: un punto de la letra en unidades del mundo.
-+void draw_text(Packet &p, const Camera &camera, const Vec &at, const std::string &text, float size, const Color &color) {
++void draw_text(Packet &p, const Camera &camera, const Vec &at, const std::string &text, float size, const Color &color, const Frame &frame) {
 +    int x, y;
 +    std::uint32_t z;
 +    float depth;
@@ -5999,18 +6507,20 @@ index 0000000..75d4a75
 +    const float near = std::clamp(depth, 1000.0f, 1500.0f);
 +    const float across = std::hypot(camera.m[0][0], camera.m[1][0], camera.m[2][0]) * camera.m[4][0] / near * 16 * size;
 +    const float down = std::hypot(camera.m[0][1], camera.m[1][1], camera.m[2][1]) * camera.m[5][1] / near * 16 * size;
-+    const int top = std::max(y - static_cast<int>(purgatory_font::kHeight * down), (2048 - 112 + 34) * 16);  // de cerca se queda en la imagen, bajo la placa del oficial
++    const int top = std::max(y - static_cast<int>(purgatory_font::kHeight * down), (2048 - 112 + frame.top + (frame.top || frame.bottom < 224 ? 42 : 34)) * 16);  // de cerca se queda en la imagen, bajo la placa del oficial
 +    write(p, x - static_cast<int>(text_width(text) * across / 2), top, z, text, across, down, color);
 +}
 +}  // namespace
 +
-+void set_scene(const std::vector<Label> &labels, const std::vector<Line> &lines, const std::vector<Line> &paused) {
++void set_scene(std::vector<View> views, std::vector<Line> paused) {
 +    std::lock_guard hold(g_lock);
-+    g_labels = labels;
-+    g_lines = lines;
-+    g_paused = paused;
-+    g_any = !labels.empty() || !lines.empty() || !paused.empty();
++    g_views = std::move(views);
++    g_paused = std::move(paused);
++    g_split = g_views.size() > 1;
++    g_any = !g_paused.empty() || std::any_of(g_views.begin(), g_views.end(), [](const View &v) { return !v.labels.empty() || !v.lines.empty(); });
 +}
++
++bool split_scene() { return g_split.load(std::memory_order_relaxed); }
 +
 +bool scene_wanted() { return g_any.load(std::memory_order_relaxed); }
 +
@@ -6018,29 +6528,40 @@ index 0000000..75d4a75
 +void note_camera(const std::uint8_t *vu_data) {
 +    Camera now;
 +    std::memcpy(now.m, vu_data, sizeof now.m);
-+    if (now.m[6][2] == -32762.5f && now.m[7][0] == 2048 && now.m[7][2] == 32762.5f && now.m[4][0] > 100) g_camera = now;
++    if (!(now.m[6][2] == -32762.5f && now.m[7][0] == 2048 && now.m[7][2] == 32762.5f && now.m[4][0] > 100)) return;
++    const float forward = std::hypot(now.m[0][3], now.m[1][3], now.m[2][3]);  // unitario; si no, es otro dato o media matriz
++    if (!(forward > 0.98f && forward < 1.02f) || now.m[3][3] == 0) return;
++    for (int k = 0; k < 3; ++k)
++        if (now.m[7][1] == kFrames[k].centre) g_cameras[k] = now;
 +}
 +
 +bool scene_packet(std::vector<std::uint8_t> &out) {
-+    const Camera camera = g_camera;
-+    if (!(camera.m[4][0] > 100)) return false;
-+    std::vector<Label> labels;
-+    std::vector<Line> lines;
++    std::vector<View> views;
 +    {
 +        std::lock_guard hold(g_lock);
-+        labels = g_labels;
-+        lines = g_lines;
++        views = g_views;
 +    }
 +    out.clear();
 +    Packet p{out};
 +    p.reg(0x1A, 1);  // PRMODECONT: manda PRIM
 +    p.reg(0x47, kNoDepthTest);
 +    p.reg(0x00, kTriangles);
-+    for (const Label &l : labels) draw_text(p, camera, {l.x, l.y, l.z}, l.text, 1.3f, l.near ? Color{255, 226, 120} : Color{246, 242, 230});
++    const std::size_t none = out.size();
 +    // la columna, bajo la placa del oficial (la imagen es de 640 x 224; en 16:9 un pixel es mas ancho)
 +    constexpr float kAcross = 0.42f * 16, kDown = 0.28f * 16;
-+    column(p, lines, 16, 46, 10.5f, kAcross, kDown);
-+    return true;
++    for (std::size_t k = 0; k < views.size() && k < 2; ++k) {
++        const std::size_t which = views.size() > 1 ? k + 1 : 0;
++        const Camera &camera = g_cameras[which];
++        const Frame &frame = kFrames[which];
++        if (!(camera.m[4][0] > 100)) continue;
++        p.top = (2048 - 112 + frame.top) * 16, p.bottom = (2048 - 112 + frame.bottom) * 16;
++        for (const Label &l : views[k].labels) draw_text(p, camera, {l.x, l.y, l.z}, l.text, 1.3f, l.near ? Color{255, 226, 120} : Color{246, 242, 230}, frame);
++        if (!which) column(p, views[k].lines, 16, 46, 10.5f, kAcross, kDown);
++        else  // media pantalla: tres renglones entre la placa del oficial y las barras, y sigue al lado
++            for (std::size_t n = 0; n < views[k].lines.size(); n += 3)
++                column(p, {views[k].lines.begin() + static_cast<std::ptrdiff_t>(n), views[k].lines.begin() + static_cast<std::ptrdiff_t>(std::min(n + 3, views[k].lines.size()))}, 16 + 120.0f * static_cast<float>(n / 3), static_cast<float>(frame.top) + 42, 9.5f, kAcross * 0.9f, kDown * 0.9f);
++    }
++    return out.size() > none;
 +}
 +
 +bool pause_packet(std::vector<std::uint8_t> &out) {
@@ -6055,16 +6576,28 @@ index 0000000..75d4a75
 +    p.reg(0x1A, 1);
 +    p.reg(0x47, kNoDepthTest);
 +    p.reg(0x00, kTriangles);
-+    column(p, lines, 484, 72, 9.5f, 0.4f * 16, 0.27f * 16);
++    if (!split_scene()) {
++        column(p, lines, 484, 72, 9.5f, 0.4f * 16, 0.27f * 16);
++        return true;
++    }
++    // Con dos jugadores, su nombre queda donde va la columna: las mejoras a la izquierda del mapa y los enemigos a la derecha; un renglon vacio las separa.
++    static constexpr float kAt[2][2]{{12, 48}, {462, 28}};
++    auto from = lines.begin();
++    for (const auto &at : kAt) {
++        const auto to = std::find_if(from, lines.end(), [](const Line &l) { return l.text.empty(); });
++        column(p, {from, to}, at[0], at[1], 9.0f, 0.38f * 16, 0.26f * 16);
++        if (to == lines.end()) break;
++        from = to + 1;
++    }
 +    return true;
 +}
 +}  // namespace ps2::purgatory
 diff --git a/runtime/src/purgatory_scene.hpp b/runtime/src/purgatory_scene.hpp
 new file mode 100644
-index 0000000..4358304
+index 0000000..8a44302
 --- /dev/null
 +++ b/runtime/src/purgatory_scene.hpp
-@@ -0,0 +1,26 @@
+@@ -0,0 +1,32 @@
 +#pragma once
 +
 +#include <cstdint>
@@ -6083,7 +6616,13 @@ index 0000000..4358304
 +    Kind kind;
 +};
 +
-+void set_scene(const std::vector<Label> &labels, const std::vector<Line> &lines, const std::vector<Line> &paused = {});  // hilo de emulacion, una vez por cuadro
++struct View {  // lo que ve un jugador
++    std::vector<Label> labels;
++    std::vector<Line> lines;
++};
++
++void set_scene(std::vector<View> views, std::vector<Line> paused = {});  // hilo de emulacion, una vez por cuadro; dos vistas: pantalla dividida
++bool split_scene();  // hay dos vistas
 +bool scene_wanted();
 +bool paused();
 +  // la pantalla de pausa del juego esta abierta
@@ -6092,7 +6631,7 @@ index 0000000..4358304
 +bool scene_packet(std::vector<std::uint8_t> &out);     // paquete GIF completo; falso si aun no hubo camara
 +}
 diff --git a/runtime/src/system.cpp b/runtime/src/system.cpp
-index d6274f7..5c1bda8 100644
+index d6274f7..841b824 100644
 --- a/runtime/src/system.cpp
 +++ b/runtime/src/system.cpp
 @@ -468,7 +468,6 @@ void vblank() {
@@ -6113,7 +6652,48 @@ index d6274f7..5c1bda8 100644
      iop::sio2::flush_cards();
      if (g_options.trace_iop_modules && g_frames % 25 == 0) std::fprintf(stderr, "[frame] %llu prims %llu\n", static_cast<unsigned long long>(g_frames), static_cast<unsigned long long>(gs::primitives_drawn()));
      if (!g_options.frames_dir.empty() && frame_capture_requested(g_frames)) dump_frame();
-@@ -1316,7 +1318,7 @@ int run() {
+@@ -586,6 +588,13 @@ bool request_state_operation(bool loading, const char *path, void (*complete)(bo
+     return true;
+ }
+ 
++std::vector<std::uint8_t> g_checkpoint;
++
++bool checkpoint(bool load) {
++    int idle = 0;
++    return g_state_operation.compare_exchange_strong(idle, load ? 4 : 3, std::memory_order_acq_rel);
++}
++
+ void set_video_options(std::uint32_t options) { g_video_options.store(options, std::memory_order_relaxed); }
+ std::uint32_t video_options() { return g_video_options.load(std::memory_order_relaxed); }
+ void set_video_scale(std::uint32_t scale) { g_video_scale.store(scale, std::memory_order_relaxed); }
+@@ -1266,9 +1275,23 @@ int run() {
+         if (const int operation = g_state_operation.load(std::memory_order_acquire)) {
+             // Request fields stay immutable until completion; never serialize
+             // from the browser thread while the emulated CPUs are running.
+-            const bool loading = operation == 2;
+-            const bool success = loading ? load_state(g_state_path) : save_state(g_state_path);
+-            const auto complete = g_state_complete;
++            const bool loading = operation == 2 || operation == 4;
++            bool success = false;
++            if (operation == 3) {
++                state::Writer w;
++                machine_state(w);
++                g_checkpoint = std::move(w.out);
++                success = true;
++            } else if (operation == 4) {
++                success = !g_checkpoint.empty() && load_state(g_checkpoint.data(), g_checkpoint.size());
++#ifndef __EMSCRIPTEN__
++                quick::record_stop();  // the frame number goes back: a recording of the pad cannot go on
++#endif
++                if (success) purgatory_restart();
++            } else {
++                success = loading ? load_state(g_state_path) : save_state(g_state_path);
++            }
++            const auto complete = operation <= 2 ? g_state_complete : nullptr;
+             g_state_operation.store(0, std::memory_order_release);
+             if (complete) complete(loading, success);
+             // A malformed state may have partially replaced machine memory.
+@@ -1316,7 +1339,7 @@ int run() {
          if (std::FILE *f = os::open(path, "wb")) {
              std::fwrite(g_ram, 1, kRamSize, f);
              std::fwrite(iop::ram_ptr(0), 1, iop::kRamSize, f);
@@ -6122,7 +6702,7 @@ index d6274f7..5c1bda8 100644
              std::fclose(f);
          }
      }
-@@ -1610,6 +1612,7 @@ void set_pad_connected(int pad, bool connected) {
+@@ -1610,6 +1633,7 @@ void set_pad_connected(int pad, bool connected) {
  // For tests without a running emulation (host/pad_test.cpp): take over the host's pad state now, as the next frame boundary would.
  void latch_pads_now() { latch_pads(); }
  std::uint16_t pad_rumble(int pad) { return iop::sio2::rumble(pad); }

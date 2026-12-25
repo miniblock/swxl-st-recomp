@@ -61,6 +61,15 @@ Changes apply the next time you start a game. **Save** keeps them, **Back** disc
 | L1 / R1 | LT / RT | LB / RB |
 | L2 / R2 | LB / RB | LT / RT |
 
+### Player controls
+
+**Settings > Controls** assigns each controller, and the keyboard and mouse, to Player 1 or Player 2.
+
+- Controllers are numbered in the order they are detected. Changing one player's controller swaps both.
+- The keyboard and mouse can share a player with a controller, or be off.
+- For two players with one controller, give the controller to one player and the keyboard and mouse to the other. Save before you play.
+- Player 2 joins by pressing **Start** where the game shows **2P PRESS START**. The assignment does not add co-op to single-player modes.
+
 ## Add Discs
 
 ![Adding discs](../screenshots/launcher-discs.jpg)

@@ -57,7 +57,8 @@ for game,bat in [("xl","Jugar-XL.bat"),("sw1","Jugar-SW1.bat"),("purgatory","Jug
         ("16:9","ps5","0","0","0","0","stereo","1"),
         ("16:9","ps2","1","1","1","1","5.1","1"),
     ]:
-        values={"INTERNAL_RESOLUTION":"3","ASPECT":aspect,"BUTTONS":buttons,"ANTIALIASING":aa,"HD_TEXTURES":hd,"FULLSCREEN":full,"HUD_4_3":hud,"SOUND":sound,"AUTO_IMPORT":auto}
+        values={"INTERNAL_RESOLUTION":"3","ASPECT":aspect,"BUTTONS":buttons,"ANTIALIASING":aa,"HD_TEXTURES":hd,"FULLSCREEN":full,"HUD_4_3":hud,"SOUND":sound,"AUTO_IMPORT":auto,
+                "FIRST_CONTROLLER_PLAYER":str(1+count%2),"KEYBOARD_PLAYER":str(count%3)}
         legacy={next((k for k,v in MAP.items() if v==key),key):("estereo" if value=="stereo" else value) for key,value in values.items()}
         (base/"config.ini").write_text("".join(f"{k}={v}\r\n" for k,v in legacy.items()),encoding="ascii")
         record=OUT/"bat-result.txt"

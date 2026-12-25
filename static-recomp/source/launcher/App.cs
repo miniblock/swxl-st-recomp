@@ -28,7 +28,7 @@ namespace Samurai {
             var startup=Stopwatch.StartNew();
             string exe=Assembly.GetExecutingAssembly().Location,root=Option("--root",Path.GetDirectoryName(exe));
             try {
-                if(Has("--capture")||Has("--captura")||Has("--startup-test")) {
+                if(Has("--capture")||Has("--captura")||Has("--startup-test")||Has("--self-test")||Has("--self-test-core")) {
                     AppContext.SetSwitch("Switch.System.Windows.Media.ShouldRenderEvenWhenNoDisplayDevicesAreAvailable",true);
                     AppContext.SetSwitch("Switch.System.Windows.Media.ShouldNotRenderInNonInteractiveWindowStation",false);
                     System.Windows.Media.RenderOptions.ProcessRenderMode=System.Windows.Interop.RenderMode.SoftwareOnly;
@@ -126,7 +126,7 @@ namespace Samurai {
                 if(overlay!=null&&e.Key==Key.Escape){CloseOverlay();e.Handled=true;return;}
                 if(busy)return;
                 if(e.Key==Key.Escape){Back();e.Handled=true;}
-                else if(view=="settings"&&SettingsKey(e.Key)){e.Handled=true;}
+                else if((view=="settings"||view=="controls")&&SettingsKey(e.Key)){e.Handled=true;}
                 else if(view=="main"&&(e.Key==Key.Up||e.Key==Key.Down)){Choose(e.Key==Key.Up?-1:1);e.Handled=true;}
                 else if(view=="main"&&e.Key==Key.Enter && !(Keyboard.FocusedElement is Button)){e.Handled=true;await Play(selected);}
             };
@@ -157,7 +157,7 @@ namespace Samurai {
             }catch(IOException){return null;}
         }
         internal static string ParseRecord(string text) {
-            var m=Regex.Match(text,@"(?:floor|piso)\s+(\d+).*?(\d+)\s*KO",RegexOptions.IgnoreCase);
+            var m=Regex.Match(text,@"^[ \t]*Record:[ \t]*(?:floor|piso)[ \t]+(\d+)[^\r\n]*?(\d+)[ \t]*KO\b",RegexOptions.IgnoreCase|RegexOptions.Multiline);
             return m.Success?"Record: floor "+m.Groups[1].Value+", "+m.Groups[2].Value+" KO":null;
         }
         string Reason(string game) {
@@ -373,14 +373,17 @@ namespace Samurai {
             if(log!=null)footer.Children.Add(Button("Open log",()=>Process.Start(new ProcessStartInfo(log){UseShellExecute=true})));
             footer.Children.Add(Button("Back",back??MainView));
         }
-        void Back(){if(view=="settings"){ini=new Ini(Path.Combine(root,"config.ini"));MainView();return;}if(package!=null){if(view=="welcome")Close();else if(view=="folder")Welcome();else if(view=="discs")Folder();else Welcome();}else{if(view=="main")Close();else MainView();}}
+        void Back(){if(view=="controls"){DrawSettings();return;}if(view=="settings"){ini=new Ini(Path.Combine(root,"config.ini"));MainView();return;}if(package!=null){if(view=="welcome")Close();else if(view=="folder")Welcome();else if(view=="discs")Folder();else Welcome();}else{if(view=="main")Close();else MainView();}}
         internal void Capture(string folderPath) {
             Directory.CreateDirectory(folderPath);capture=true;
             ShowActivated=false;ShowInTaskbar=false;WindowStartupLocation=WindowStartupLocation.Manual;
             Left=-30000;Top=-30000;Show();
             var views=new Dictionary<string,Action>{
                 {"01-main-xl",()=>{selected="xl";MainView();}},{"02-main-sw1",()=>{selected="sw1";MainView();}},{"03-main-purgatory",()=>{selected="purgatory";MainView();}},
-                {"04-settings",()=>{captureHd=true;Settings();}},{"04b-settings-no-pack",()=>{captureHd=false;settingIndex=7;Settings();}},{"05-discs",()=>{settingIndex=0;captureHd=false;Discs(false);}},{"05b-discs-hd-ready",()=>{captureHd=true;Discs(true);}},{"06-welcome",Welcome},{"07-folder",Folder},
+                {"04-settings",()=>{captureHd=true;Settings();}},{"04b-settings-no-pack",()=>{captureHd=false;settingIndex=7;Settings();}},
+                {"04c-controls",()=>{settingIndex=0;DrawControls();}},{"04d-controls-keyboard-p2",()=>{ini["KEYBOARD_PLAYER"]="2";DrawControls();}},
+                {"04e-controls-swapped",()=>{ini["KEYBOARD_PLAYER"]="1";ini["FIRST_CONTROLLER_PLAYER"]="2";DrawControls();}},
+                {"05-discs",()=>{settingIndex=0;captureHd=false;Discs(false);}},{"05b-discs-hd-ready",()=>{captureHd=true;Discs(true);}},{"06-welcome",Welcome},{"07-folder",Folder},
                 {"08-installing",()=>Progress("Installing Samurai Warriors","Please leave Setup open until it finishes.",true)},
                 {"08b-stop",()=>{Progress("Installing Samurai Warriors","Please leave Setup open until it finishes.",true);operation=new CancellationTokenSource();AskStop(true);operation=null;}},{"09-done",()=>{closeWhenStopped=false;Done(0);}},{"09b-done-pack-problem",()=>Done(1,"The HD Texture Pack is damaged (textures/0123456789abcdef.png). Please copy or download it again.")},{"13-wrong-zip",()=>Message("This file could not be added","This ZIP file is not the Samurai Warriors HD Pack. Choose the original ZIP, without unpacking or repacking it.",()=>Discs(false))},{"10-uninstall",UninstallView},{"11-error",()=>Message("The game could not start","Your saved games are safe. Try Recommended settings, or open the log to see more details.",MainView,"example.log")},
                 {"12-main-missing",()=>{capture=false;MainView();capture=true;}}
@@ -415,6 +418,32 @@ namespace Samurai {
             if(Command.Build(root,"xl",ini).Env.ContainsKey("PS2_IMPORT_FORGET"))throw new InvalidOperationException("IMPORT enable check failed.");
             Atomic.Text(Path.Combine(folderPath,"interaction-check.txt"),"PASS: settings up/down, left/right, value cycling, Recommended preserves config metadata, and IMPORT On/Off environment.");
             Close();
+        }
+        internal void CheckControls() {
+            Action<bool,string> check=(ok,message)=>{if(!ok)throw new InvalidOperationException("Controls: "+message);};
+            ini=new Ini("");Settings();UpdateLayout();
+            settingIndex=settings.Length-1;settingButtons[settingIndex].Focus();SettingsKey(Key.Down);
+            check(Keyboard.FocusedElement==footer.Children[0],"down reaches footer");
+            SettingsKey(Key.Right);SettingsKey(Key.Right);
+            var controls=Keyboard.FocusedElement as Button;
+            check(controls!=null&&Object.Equals(controls.Content,"Controls"),"controller can reach Controls");
+            controls.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            check(view=="controls"&&settingValues[0].Text=="Controller 1"&&settingValues[1].Text=="Controller 2","default controller assignment");
+            CycleSetting(0,1);
+            check(settingValues[0].Text=="Controller 2"&&settingValues[1].Text=="Controller 1","changing player 1 swaps both rows");
+            CycleSetting(1,1);
+            check(settingValues[0].Text=="Controller 1"&&settingValues[1].Text=="Controller 2","changing player 2 swaps both rows");
+            CycleSetting(2,1);
+            check(ini["KEYBOARD_PLAYER"]=="2"&&controlSummary.Text.Contains("Player 2: Controller 2 + Keyboard & Mouse"),"keyboard player 2 summary");
+            CycleSetting(0,1);SaveSettings();
+            var saved=new Ini(Path.Combine(root,"config.ini"));
+            check(saved["KEYBOARD_PLAYER"]=="2"&&saved["FIRST_CONTROLLER_PLAYER"]=="2","assignments saved");
+            Back();RecommendSettings();
+            check(ini["KEYBOARD_PLAYER"]=="2"&&ini["FIRST_CONTROLLER_PLAYER"]=="2","Recommended preserves player assignments");
+            settingIndex=0;DrawControls();CycleSetting(2,1);
+            check(ini["KEYBOARD_PLAYER"]=="0"&&!controlSummary.Text.Contains("+ Keyboard"),"keyboard can be disabled");
+            Back();Back();
+            check(view=="main"&&ini["KEYBOARD_PLAYER"]=="2","Settings Back discards unsaved controls");
         }
         readonly HashSet<string> layoutWarnings=new HashSet<string>();
         void CheckLayout(DependencyObject parent,string name) {
@@ -453,7 +482,7 @@ namespace Samurai {
                     if((pressed&0x2000)!=0)Back();
                     return;
                 }
-                if(view=="settings") {
+                if(view=="settings"||view=="controls") {
                     if((pressed&3)!=0)SettingsKey((pressed&1)!=0?Key.Up:Key.Down);
                     if((pressed&12)!=0)SettingsKey((pressed&4)!=0?Key.Left:Key.Right);
                     if((pressed&0x1000)!=0) {

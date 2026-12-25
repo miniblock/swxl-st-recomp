@@ -1,8 +1,8 @@
 # Purgatory Castle
 
-*An endless ascent. One life. One record.*
+*An endless ascent. One record. Alone or together.*
 
-Purgatory Castle is a roguelike tower built inside Xtreme Legends. Climb as many floors as you can. When you fall, the run is over.
+Purgatory Castle is a roguelike tower built inside Xtreme Legends. Climb as many floors as you can. When you fall, the run is over. One or two players can take part.
 
 For exact numbers, see [Purgatory Castle: Modifiers](Purgatory-Castle-Modifiers.md).
 
@@ -12,11 +12,13 @@ For exact numbers, see [Purgatory Castle: Modifiers](Purgatory-Castle-Modifiers.
 2. Choose a warrior. All 19 are available from the start, with their second outfits. **Triangle / Y** changes the model and **Circle / B** goes back.
 3. Press **Start** on the map to enter the first floor.
 
+A second player joins by pressing **Start** when **2P PRESS START** is shown at character select. See [Two players](#two-players).
+
 Your warrior starts with at least 200 life, 260 attack and 150 defense, and with the full 8-hit combo and every charge attack. Enemies always use CHAOS difficulty.
 
 ## A floor, step by step
 
-1. **Break one of three offerings.** They stand in front of you when you arrive, each with its reward written above it. The other two disappear.
+1. **Break one of three offerings.** They stand in front of you when you arrive, each with its reward written above it. The other two disappear. With two players, each opens one and the third disappears.
 2. **Fight through the floor.** Officers and breakable objects give extra bonuses.
 3. **Defeat every guardian.** This opens the gate.
 4. **Walk to NEXT FLOOR.** Your life carries over.
@@ -33,6 +35,15 @@ The 35-minute limit starts again on every floor.
 - You must be close to an offering to break it.
 
 You can ignore the offerings, but you cannot return to a previous floor for them.
+
+## Two players
+
+- **One offering each.** Both players choose at the start of a floor. The one nobody opened disappears.
+- **Upgrades belong to the team.** Both players receive the contents of both offerings, and the bonuses from officers, barrels and chests.
+- **Weapons:** each player receives their own character's weapon, with the same rank and element.
+- **SECOND CHANCE** gives one to each player.
+- **Not shared:** life recovered per KO goes to whoever makes the KO, and the game's own pickups (food, temporary attack) to whoever takes them.
+- **If either player falls, the run ends for both.**
 
 ## Officers and objects
 
@@ -77,14 +88,17 @@ Press **Start** during the battle. Next to the map you will find:
 | Section | Contents |
 |---|---|
 | **TOWER FLOOR** | Your current floor |
-| **YOUR UPGRADES** | Bonuses for the run, bonuses for this floor (marked *here*), your weapon and active specials |
+| **YOUR UPGRADES** (**TEAM UPGRADES** with two players) | Bonuses for the run, bonuses for this floor (marked *here*), your weapon and active specials |
 | **ENEMIES** | Their bonuses, the current event, each guardian's gift or *defeated*, and the officers beaten |
 
 Timed specials do not count down while the game is paused.
 
 ## The end of a run
 
-Your run ends when you fall or leave the battle. The game shows your floor and KO count, then closes after about five seconds and returns to the launcher.
+Your run ends when you fall or leave the battle. About four seconds later, the **GAME OVER** screen shows your floor, KO count and record, and asks **RETRY?**
+
+- **Yes** goes back to character select and starts a new run from nothing.
+- **No** closes the game and returns to the launcher.
 
 - The record is the **highest floor**. On the same floor, the higher KO count wins.
 - The record and the last run are kept in `data\purgatory\progress.txt`. The launcher shows the record.

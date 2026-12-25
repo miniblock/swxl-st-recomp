@@ -51,7 +51,7 @@ Sustituye a la versión con oro y tienda.
 - **Salida del bloque 2**: su primer objeto es -1, no trae puerta. `purgatory.cpp` escribe 1 en `0x69B954` (marca de la condicion 4) cuando el guardian cayo y z > 22800.
 - **Puntos de salida** (letrero NEXT FLOOR): (20850,22999), (23150,5001), (9000,22950), (5000,20850) para los bloques 0 a 3.
 - **Jefes**: 5 por partida, en los tipos 0, 1, 2, 6 y 15. Memoria libre 3.7 MB, estable en 34 pisos.
-- **Pausa**: la frase de victoria se cambia en el puntero `0x3299A8`. Los nombres de los ejercitos son texturas (`f55f756805698c46`, `6116c08179e62a1c`): `recomp_tex/purgatory/army_names.py`, que se corre despues de `button_icons.py`.
+- **Pausa**: la frase de victoria se cambia en el puntero `0x3299A8`. El evento 0 (accion 40) no da la frase, sino la fila de `0x34ECF0` (24 bytes: frase, nombres que pide, marca en el mapa, x, z, lugar): `tower.py` usa la 47, que `purgatory_texts` llena. Si la fila pide nombres de oficiales que no estan, el juego deja la frase vacia. Los nombres de los ejercitos son texturas (`f55f756805698c46`, `6116c08179e62a1c`): `recomp_tex/purgatory/army_names.py`, que se corre despues de `button_icons.py`.
 - **Prueba**: `PS2_PURGATORY_TEST_BEAT=<cuadro>` da por vencidos al guardian y a los oficiales.
 
 ## Arreglos del runtime de la misma fecha
@@ -91,5 +91,8 @@ Sustituye a la versión con oro y tienda.
 - **0.2** sale por la corrediza (19000,15960): su puerta original da a una escalera sin suelo medido. En **4.0** todo va del lado sur de la zanja con corriente (`zanja` en `pisos.json`).
 - **Huida**: si cae el comandante de un oficial, este huye y el juego lo cuenta como vencido (`0x1997F0`, `0x199CB0`). Por eso cada oficial es su propio comandante (`u16` en +10 de la unidad).
 - **Cajas intangibles**: `*0x35D3EC + grupo * 16`, byte 0 = tipo. Donde falta el modelo vale 0 y la caja sale sin choque. Solo se usan grupos con tipo `0x1E`.
+- **Dos jugadores (1.0.5)**: cada uno abre una caja y la tercera desaparece (`hit_chests`). Las mejoras se guardan una vez para el equipo (`team`) y se aplican a los dos; cada uno recibe el arma de su personaje con el mismo rango y elemento. La curacion por KO sigue siendo de quien hace el KO.
+- **GAME OVER y RETRY**: la pagina `over` de `host/quickmenu.cpp` sale 240 cuadros despues de caer. Yes carga el estado en memoria tomado en `purgatory_boot` (`checkpoint` en `system.cpp`) y `purgatory_restart` limpia la partida; todo dato que dure entre cuadros va en `Memory`.
+- **Sonido**: `PS2_MUSIC=off` quita la musica de la mezcla y `only` deja solo la musica (voces 22 y 23 del nucleo 1 del SPU2).
 - **Pruebas**: `recomp_tex/work/pisos/recorrer.py` (cada piso), `largo.py` (partidas de muchos pisos), `dones.py` (mejoras), `PS2_PURGATORY_TEST_SMASH=1` (cajas), `_TEST_PEACE=1` (solo guardianes).
 - **Elementos**: 1 fuego, 2 rayo, 3 hielo (congela solo a veces), 4 tinte ambar casi invisible, 5 llamas azules. BLUE FIRE usa el 5.

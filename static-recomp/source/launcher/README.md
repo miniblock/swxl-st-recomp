@@ -43,6 +43,20 @@ The installed launcher is `Samurai Warriors.exe`. Arguments:
 The shared import cache is explicitly passed as `PS2_IMPORT_CACHE` in `saves`,
 because XL and Purgatory use different save folders.
 
+The selection menu calls SW + XL **Complete version**. Each mode starts with
+one mouse click (or Enter/A); Play remains available in the footer.
+Purgatory Castle shows its description and the best floor/KO record on separate
+lines. The last run never replaces the best record.
+
+**Settings > Controls** assigns the first two detected controllers to Player 1/2
+and keyboard/mouse to either player (or off). Swapping either controller swaps
+both players, so a physical controller never drives two players. Settings are
+`FIRST_CONTROLLER_PLAYER=1|2` and `KEYBOARD_PLAYER=0|1|2`; the launcher passes
+`PS2_FIRST_CONTROLLER_PLAYER` and `PS2_KEYBOARD_PLAYER` to all runners.
+Defaults preserve keyboard + controller 1 on Player 1; Recommended video settings
+do not reset these assignments. Keyboard bindings remain under F1 > Change keys.
+Assignments apply on next launch and do not enable co-op in single-player modes.
+
 Unattended: `--update-to <folder> [--hd-pack <zip>] [--log <file>]` installs or
 updates (0 = done, 1 = failed and restored, 2 = updated but the pack was not added).
 `--add-hd-pack <zip> --root <folder> [--log <file>]` only adds the pack.

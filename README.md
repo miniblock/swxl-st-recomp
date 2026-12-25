@@ -90,6 +90,7 @@ Captured from the current build in 16:9, with 3x internal resolution and the opt
 - **Skippable opening movies**, even the first time you see them.
 - **Messages written for PC.** Saving and loading no longer refer to console hardware.
 - **Remappable keyboard and mouse** controls.
+- **Two-player co-op and VS Mode** in split screen. Settings > Controls assigns each controller, or the keyboard and mouse, to a player.
 - **Redesigned in-game menu (F1)** in the visual style of the original.
 - **Native 60 FPS**, as the games were designed to run. Game speed is unchanged.
 
@@ -109,7 +110,7 @@ Captured from the current build in 16:9, with 3x internal resolution and the opt
 
 *Every floor is a siege. Every victory has a price.*
 
-Purgatory Castle is an original roguelike mode built inside the Xtreme Legends engine. Choose a warrior and climb a castle with no summit. When you fall, the climb is over and only your record remains.
+Purgatory Castle is an original roguelike mode built inside the Xtreme Legends engine. Choose a warrior and climb a castle with no summit. When you fall, the climb is over and only your record remains. Climb alone or with a second player in split screen.
 
 | Choose an upgrade | Fight with an elemental weapon |
 |:---:|:---:|
@@ -120,6 +121,11 @@ Purgatory Castle is an original roguelike mode built inside the Xtreme Legends e
 - **20 floors from five siege castles**, in random order. Repeats are avoided until the pool has been used, except on the general floors (5, 10, 15 and so on).
 - **A different start.** The game remembers recent opening floors and avoids them in the next run.
 - **Rising pressure.** Enemy damage grows by 10% of its base value on every floor, and one random enemy bonus rises with it.
+
+**Two players**
+
+- Each player opens one offering and the third disappears. **Every upgrade is shared by the team.**
+- If one falls, the run ends for both. **GAME OVER** then offers a **RETRY** from character select.
 
 **The guardians**
 

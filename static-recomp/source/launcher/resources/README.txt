@@ -22,6 +22,13 @@ To close the game, press F1 and choose Quit Game, or close its window.
 For display or audio problems, open Settings and choose Recommended settings.
 If a game cannot start, the launcher offers to open its diagnostic log.
 
+Settings > Controls assigns controllers and keyboard/mouse to Player 1 or Player 2.
+Controllers are numbered in detection order. Changing either player's controller
+swaps both assignments. Keyboard/mouse can share a player with a controller or be off.
+For controller + keyboard co-op, assign them to different players and Save before playing.
+Keyboard bindings: F1 > Change keys. Join 2P with Start on player 2 at a supported game menu.
+The assignment does not add multiplayer to single-player modes.
+
 To remove the game, use Windows Settings > Apps > Samurai Warriors.
 Uninstalling can keep your saves, settings and disc images.
 
