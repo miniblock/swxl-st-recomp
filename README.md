@@ -162,9 +162,9 @@ Development and testing used an NVIDIA Quadro M5000 and a GeForce RTX 3060. Othe
 
 ## Installation
 
-The packaged build is attached to this repository's **Releases** page for people with access to it.
+The packaged build is **not published**, because it contains code derived from the original games. This repository offers the source code and guides. The steps below are for a package you have built yourself; see [Building from source](#building-from-source).
 
-1. Download `Samurai Warriors Setup.exe` and `Samurai Warriors.data` from the latest release. Keep both files in the same folder.
+1. Keep `Samurai Warriors Setup.exe` and `Samurai Warriors.data` in the same folder.
 2. Open `Samurai Warriors Setup.exe` and choose where to install.
 3. Add your own disc images: Samurai Warriors, Xtreme Legends and, if you have one, an HD Texture Pack.
 4. Play.
