@@ -5,15 +5,15 @@ Reconstruir los programas (en C:\projects\swxl-static\ps2-native-recomp, Git Bas
 
 XL 16:9 + IMPORT automatico:
   bash scripts/port.sh swxl games/swxl/disc.iso --native-only --no-explore \
-       --pnach source/SLUS-21080_0442B1BD.pnach --pnach source/SLUS-21080_0442B1BD_autoimport.pnach \
+       --pnach source/SLUS-21080_0442B1BD.pnach --pnach source/SLUS-21080_0442B1BD_autoimport.pnach --pnach source/SLUS-21080_0442B1BD_whistle.pnach --pnach source/SLUS-21080_0442B1BD_aspect.pnach \
        --pnach-section "Widescreen 16:9"
   bash scripts/pack_runner.sh swxl
   -> build/pack-swxl/ps2run.exe = bin\SamuraiWarriorsXL.exe; games/swxl/patched/SLUS_210.80 y games/swxl/patches.txt
      = datos\xl\programa-16x9\SLUS_210.80 y parches.txt
 XL 4:3: lo mismo sin el primer --pnach ni --pnach-section -> bin\SamuraiWarriorsXL-4x3.exe, datos\xl\programa-4x3\
-SW1 16:9: bash scripts/port.sh sw1 games/sw1/disc.iso --native-only --no-explore --pnach source/SLUS-20878_CF11CD83.pnach \
+SW1 16:9: bash scripts/port.sh sw1 games/sw1/disc.iso --native-only --no-explore --pnach source/SLUS-20878_CF11CD83.pnach --pnach source/SLUS-20878_CF11CD83_whistle.pnach --pnach source/SLUS-20878_CF11CD83_aspect.pnach \
           --pnach-section "Widescreen 16:9" && bash scripts/pack_runner.sh sw1 -> bin\SamuraiWarriors.exe, datos\sw1\programa-16x9\
-SW1 4:3: con --pnach $F/SLUS-20878_CF11CD83_pc.pnach -> bin\SamuraiWarriors-4x3.exe, datos\sw1\programa-4x3\
+SW1 4:3: con --pnach $F/SLUS-20878_CF11CD83_whistle.pnach --pnach $F/SLUS-20878_CF11CD83_pc.pnach -> bin\SamuraiWarriors-4x3.exe, datos\sw1\programa-4x3\
 Las cinco variantes llevan ademas el pnach _pc (textos sin consola y FMV saltables; lo genera recomp_tex\pc_texts.py). Ver recomp_tex\build_game.ps1.
 
 Nota: en esta maquina hay que quitar WindowsApps del PATH (python3 falso) y poner las herramientas de tools\portable

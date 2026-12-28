@@ -56,16 +56,19 @@ for game,bat in [("xl","Jugar-XL.bat"),("sw1","Jugar-SW1.bat"),("purgatory","Jug
         ("4:3","xbox","2","0","0","2","stereo","1"),
         ("16:9","ps5","0","0","0","0","stereo","1"),
         ("16:9","ps2","1","1","1","1","5.1","1"),
+        ("16:10","xbox","1","1","0","2","stereo","1"),
     ]:
         values={"INTERNAL_RESOLUTION":"3","ASPECT":aspect,"BUTTONS":buttons,"ANTIALIASING":aa,"HD_TEXTURES":hd,"FULLSCREEN":full,"HUD_4_3":hud,"SOUND":sound,"AUTO_IMPORT":auto,
                 "FIRST_CONTROLLER_PLAYER":str(1+count%2),"KEYBOARD_PLAYER":str(count%3)}
-        legacy={next((k for k,v in MAP.items() if v==key),key):("estereo" if value=="stereo" else value) for key,value in values.items()}
+        # a BAT has no 16:10: compared with its 16:9
+        legacy={next((k for k,v in MAP.items() if v==key),key):("estereo" if value=="stereo" else "16:9" if value=="16:10" else value) for key,value in values.items()}
         (base/"config.ini").write_text("".join(f"{k}={v}\r\n" for k,v in legacy.items()),encoding="ascii")
         record=OUT/"bat-result.txt"
         env={k:v for k,v in os.environ.items() if not k.startswith("PS2_")}
         env["BAT_OUT"]=str(record)
         subprocess.run(["cmd.exe","/d","/c",str(base/bat)],cwd=base,env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,check=True,creationflags=subprocess.CREATE_NO_WINDOW)
         expected=fields(record)
+        if aspect=="16:10": expected.append(["PS2_ASPECT","16:10"])  # the BAT files predate it: the 16:9 program and this
         expected_args=[norm(v) for k,v in expected if k=="ARG"]
         expected_env={k:norm(v) for k,v in expected if k.startswith("PS2_")}
         new={**values,"BUTTONS":{"ps5":"shapes","ps2":"classic"}.get(buttons,buttons)}
@@ -74,6 +77,13 @@ for game,bat in [("xl","Jugar-XL.bat"),("sw1","Jugar-SW1.bat"),("purgatory","Jug
         subprocess.run([str(LAUNCHER),"--root",str(base),"--play",game,"--show-command",str(command)],check=True)
         actual=dict(fields(command))
         actual_env={k:v for k,v in actual.items() if k.startswith("PS2_")}
+        # The BAT files predate the field of view, the lock-on and the whistle: every game gets them.
+        assert (actual_env.pop("PS2_FOV"),actual_env.pop("PS2_LOCK_ON"),actual_env.pop("PS2_WHISTLE"))==("54","1","1")
+        # Nor do they set the controller assignment.
+        assert (actual_env.pop("PS2_FIRST_CONTROLLER_PLAYER"),actual_env.pop("PS2_KEYBOARD_PLAYER"))==(values["FIRST_CONTROLLER_PLAYER"],values["KEYBOARD_PLAYER"])
+        assert (actual_env.pop("PS2_CAMERA_SPEED"),actual_env.pop("PS2_CAMERA_INVERT_X"),actual_env.pop("PS2_CAMERA_INVERT_Y"))==("5","0","0")
+        assert actual_env.pop("PS2_ANISO")=="0"
+        assert actual_env.pop("PS2_CONFIG_INI")==str(base/"config.ini")
         if game!="sw1":
             assert actual_env.pop("PS2_IMPORT_CACHE")==str(base/"saves/import-sw1.dat")
         if game=="xl" and auto=="0":

@@ -15,7 +15,7 @@ namespace Samurai {
         const double CanvasWidth=1064,CanvasHeight=676,BandBottom=74;
         readonly WindowChrome chrome=new WindowChrome{CaptionHeight=BandBottom,ResizeBorderThickness=new Thickness(0),GlassFrameThickness=new Thickness(0,0,0,1),CornerRadius=new CornerRadius(0),UseAeroCaptionButtons=false};
         Grid overlay,shellGrid; bool closeWhenStopped,confirmStop; string stopText=StopInstall;
-        const string StopInstall="Everything goes back to how it was before. Your saves and disc images are safe.",StopPack="The game stays installed, without the new HD textures. You can add them later.";
+        const string StopInstall="Everything goes back to how it was before. Your saves and disc images are safe.",StopMade="Finished textures are kept. You can continue later from Add Discs.",StopPack="The game stays installed, without the new HD textures. You can add them later.";
         void InstallChrome() {
             Width=CanvasWidth;Height=CanvasHeight;ResizeMode=ResizeMode.CanMinimize;
             WindowChrome.SetWindowChrome(this,chrome);

@@ -2,7 +2,7 @@
 
 **The Warring States, rebuilt for Windows.**
 
-![Samurai Warriors title screen in widescreen](docs/screenshots/title.jpg)
+![Xtreme Legends title screen in widescreen](docs/screenshots/title.jpg)
 
 *Samurai Warriors* and *Samurai Warriors: Xtreme Legends*, statically recompiled from their original 2004 console releases into native 64-bit Windows programs. Widescreen presentation, high-resolution rendering, modern controls, a graphical launcher, and an all-new mode: **Purgatory Castle**.
 
@@ -44,7 +44,7 @@ The game logic remains the original. Everything around it has been modernized.
 
 ## Screenshots
 
-Captured from the current build in 16:9, with 3x internal resolution and the optional HD texture pack.
+Captured in 16:9, with 1920x1080 internal resolution and the optional HD textures.
 
 | Battle of Kawanakajima | HUD and dialogue in widescreen |
 |:---:|:---:|
@@ -54,35 +54,47 @@ Captured from the current build in 16:9, with 3x internal resolution and the opt
 |:---:|:---:|
 | ![Character select](docs/screenshots/character-select.jpg) | ![Battle map with Xbox buttons](docs/screenshots/battle-map.jpg) |
 
+| Game modes, with the HD interface | Acquired weapons |
+|:---:|:---:|
+| ![Game modes](docs/screenshots/modes.jpg) | ![Acquired weapons](docs/screenshots/weapons.jpg) |
+
 ### Launcher and installer
 
 | Choosing a game | Purgatory Castle |
 |:---:|:---:|
 | ![Choosing a game](docs/screenshots/launcher.jpg) | ![Purgatory Castle](docs/screenshots/launcher-purgatory.jpg) |
 
-| Settings | Adding your discs and HD pack |
+| Settings | Adding your discs and HD textures |
 |:---:|:---:|
-| ![Settings](docs/screenshots/launcher-settings.jpg) | ![Adding your discs and HD pack](docs/screenshots/launcher-discs.jpg) |
+| ![Settings](docs/screenshots/launcher-settings.jpg) | ![Adding your discs and HD textures](docs/screenshots/launcher-discs.jpg) |
 
-| Setup | Installing |
+| Setup | Building the games |
 |:---:|:---:|
-| ![Setup](docs/screenshots/setup-welcome.jpg) | ![Installing](docs/screenshots/setup-installing.jpg) |
+| ![Setup](docs/screenshots/setup-ready.jpg) | ![Building the games](docs/screenshots/setup-building.jpg) |
 
 ## What is new
 
 ### Presentation
 
 - **True 16:9 widescreen** that shows more of the battlefield instead of stretching the picture.
-- **Rebuilt HUD layout.** Life, dialogue, map and KO counter keep their proportions and move to the edges of the screen.
-- **Internal resolution up to 4x** (2560 x 1792), with optional edge smoothing.
+- **Rebuilt HUD layout.** Life, dialogue, map, KO counter and reward screens keep their proportions and move to the edges of the screen.
+- **Internal resolution up to 4K** (3840x2160 in 16:9), with optional edge smoothing.
 - **Clean, progressive picture**, without the horizontal lines of the original interlaced output.
-- **High-definition texture support** through an optional, user-supplied pack. Textures load at startup to avoid hitches during battle.
+- **High-definition textures**, made on your PC from your own discs. They load at startup to avoid hitches during battle.
 - **Menu backgrounds and publisher logos** fill a widescreen display without distortion.
 
 ### Gameplay and convenience
 
 - **One-time IMPORT.** The first game's characters, stages and modes are added to Xtreme Legends automatically. The result is remembered, so the disc change is no longer needed.
-- **Modern controls** with Xbox button artwork and layout, or symbol-based buttons.
+- **Modern controls** with Xbox or PlayStation button artwork, and the matching shoulder-button layout.
+- **Lock-on.** Press the right stick to keep an enemy with a name over his head in view, with a pulsing outline, and move it to change target. Each of two players has their own.
+- **Free camera** on the right stick, with its own speed and inverted axes.
+- **Whistle for your horse** by pressing the left stick, and it comes to your side. Not in castles or sieges.
+- **Field of view** from 54° to 80°, changed while you play.
+- **16:9, 16:10 and 4:3** pictures.
+- **PC SETTINGS** inside the Options menu of each game.
+- **Hide the interface** in battle with F4.
+- **Center the camera** with the guard button, also while you attack.
 - **Skippable opening movies**, even the first time you see them.
 - **Messages written for PC.** Saving and loading no longer refer to console hardware.
 - **Remappable keyboard and mouse** controls.
@@ -97,9 +109,11 @@ Captured from the current build in 16:9, with 3x internal resolution and the opt
 
 ### Installation
 
-- **Graphical launcher and installer** in the style of the games, with their own window design. No command line and no text files to edit.
+- **An installer with nothing from the games inside.** It reads your own discs and builds the games and the launcher on your PC.
+- **Graphical launcher** in the style of the games. No command line and no text files to edit.
 - **Disc recognition by content**, not by file name, with clear messages for a wrong or incomplete image.
-- **HD Texture Pack support.** Add your own pack (ZIP) during setup or later. Its contents are verified before use.
+- **HD interface, as an extra ZIP.** `sw_hd_gui_elements.zip` adds sharp dialogue letters, more than 900 redrawn menu labels and the button symbols of Xbox and PlayStation controllers. Add it in the launcher.
+- **HD textures made on your PC.** Setup or the launcher can enlarge the original textures of your discs with AI, using your graphics card.
 - **Safe updates.** Saved games are backed up and verified before anything is changed.
 
 ## Purgatory Castle
@@ -151,27 +165,32 @@ Other rewards improve attack, defense, life and Musou, or grant a new weapon wit
 | **System** | Windows 10 or 11, 64-bit |
 | **Processor** | 64-bit CPU with **AVX2** |
 | **Graphics** | Direct3D 12 or Vulkan |
-| **Storage** | About 2 GB, plus your disc images |
+| **Storage** | About 3 GB, plus your disc images |
 | **Game data** | Your own USA disc images: `SLUS-20878` (Samurai Warriors) and `SLUS-21080` (Xtreme Legends) |
 
 Development and testing used an NVIDIA Quadro M5000 and a GeForce RTX 3060. Other hardware has not been tested.
 
 ## Installation
 
-This repository offers the source code and guides. The steps below are for a package you have built yourself; see [Building from source](#building-from-source).
+1. Download `Samurai.Warriors.Setup.exe` from the [latest release](https://github.com/miniblock/swxl-st-recomp/releases/latest), and `sw_hd_gui_elements.zip` for the HD interface.
+2. Open Setup, choose your Samurai Warriors and Xtreme Legends disc images, and the folder.
+3. Select **Install** and wait several minutes while your PC builds the games. The launcher opens when it finishes.
+4. **HD interface:** in the launcher, open **Add Discs** and choose `sw_hd_gui_elements.zip` in the **HD Interface** card. Do not unpack it. It adds sharp letters, menu labels and the button symbols of your controller.
+5. Play.
 
-1. Keep `Samurai Warriors Setup.exe` and `Samurai Warriors.data` in the same folder.
-2. Open `Samurai Warriors Setup.exe` and choose where to install.
-3. Add your own disc images: Samurai Warriors, Xtreme Legends and, if you have one, an HD Texture Pack.
-4. Play.
+HD textures are optional: mark **Create HD textures** in Setup, or create them later in **Add Discs**.
 
 Running a newer Setup over an existing installation updates it and keeps your saved games and settings.
+
+**The [installation guide](docs/wiki/Installation.md) explains each step, with pictures and solutions to common problems.**
 
 ## Guides
 
 | Guide | Contents |
 |---|---|
 | [**Home**](docs/wiki/Home.md) | Start here |
+| [**Installation**](docs/wiki/Installation.md) | Step by step, with the HD interface and HD textures |
+| [**What's new**](docs/wiki/Whats-New.md) | What each version added and fixed |
 | [**Launcher menu**](docs/wiki/Launcher-Menu.md) | Choosing a game, settings, discs, installation |
 | [**In-game quick menu (F1)**](docs/wiki/Recomp-Menu.md) | Picture, sound and control options while you play |
 | [**Game menus**](docs/wiki/Game-Menus.md) | The menus and modes of the original games |
@@ -203,7 +222,7 @@ File and folder names are in English. Many code comments and the research docume
 | Path | Contents |
 |---|---|
 | `static-recomp/source/runtime.patch` | All runtime changes, as a patch over ps2-native-recomp |
-| `static-recomp/source/*.pnach` | Automatic IMPORT and Purgatory Castle hooks |
+| `static-recomp/source/*.pnach` | Automatic IMPORT, horse whistle and Purgatory Castle hooks |
 | `static-recomp/source/launcher/` | Launcher and installer (C#, WPF) |
 | `static-recomp/source/purgatory-generator/` | Purgatory Castle floor generator |
 | `recomp_tex/` | Texture matching, button artwork, build and test tools |
@@ -211,13 +230,13 @@ File and folder names are in English. Many code comments and the research docume
 
 ## Building from source
 
-This is a developer workflow, and the repository alone does **not** produce a playable game. Several inputs are left out on purpose because they belong to others.
+To play, use the installer above. This is a developer workflow, and the repository alone does **not** produce a playable game. Several inputs are left out on purpose because they belong to others.
 
 **You must provide**
 
 - Your own disc images.
 - The 16:9 patches by ElHecht, from the PCSX2 patches project.
-- An HD texture pack, if you want one. It is optional and must be in the format created by `launcher/package-hd.ps1`.
+- For the HD textures: `realesrgan-ncnn-vulkan` and the UltraMix Balanced 4x model, in `recomp_tex/upscaler`.
 - A font for the in-game text, used to generate two headers.
 - Artwork, icons and a title font for the launcher (`launcher/resources/`).
 - Stage measurements for the floor generator (`pisos.json`), taken from your own copy of the game.
@@ -264,8 +283,9 @@ This project stands on the work of others.
 | [**llvm-mingw**](https://github.com/mstorsjo/llvm-mingw), **CMake**, **Ninja** | Build tools |
 | **DirectX Shader Compiler**, **WebGPU**, **SDL2** | Graphics, window and input |
 | **Python**, **NumPy**, **Pillow** | Texture and build tools |
-| **UltraMix Balanced** (ESRGAN) | Local upscaling of textures. The model and its results are not distributed here |
-| The **HD texture community** | High-definition textures used locally. Not distributed here |
+| [Real-ESRGAN ncnn Vulkan](https://github.com/xinntao/Real-ESRGAN-ncnn-vulkan) (Xintao Wang, nihui) | AI enlargement on the graphics card. MIT License |
+| [Libre Franklin](https://github.com/impallari/Libre-Franklin) | Font of the HD dialogue letters and names. SIL Open Font License |
+| [UltraMix Balanced 4x](https://openmodeldb.info) by Kim2091 | AI model for the HD textures. CC BY-NC-SA 4.0: not for commercial use |
 
 Above all, thank you to **Omega Force** and **KOEI**, whose work made this worth preserving.
 
@@ -279,6 +299,7 @@ Above all, thank you to **Omega Force** and **KOEI**, whose work made this worth
 | **Claude** (Anthropic) | Programming, analysis, review and documentation |
 | **ChatGPT** (OpenAI) | Programming, launcher, installer and in-game menu |
 | **DeepSeek** | Code exploration and implementation tasks |
+| **Nano Banana** (Google) | Button icons |
 
 AI was used for reverse engineering, writing code, building tools, testing and documentation, including this page. A person directed the project, made its design decisions and played the results.
 

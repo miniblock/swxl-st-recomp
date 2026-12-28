@@ -1,0 +1,39 @@
+gametitle=Samurai Warriors (NTSC-U) (SLUS-20878)
+// Whistle for the horse (runtime/src/whistle.cpp), as in Xtreme Legends: once per frame of battle, 0x14AD50 is called through 0xFE000, which asks
+// the runtime (syscall 0x0D1E) and, if told so, calls 0x168F80 (make a loose horse) with the arguments at 0xFE100.
+patch=0,EE,0014A158,word,0c03f800
+patch=0,EE,000FE000,word,27bdfff0
+patch=0,EE,000FE004,word,ffbf0000
+patch=0,EE,000FE008,word,0c052b54
+patch=0,EE,000FE00C,word,00000000
+patch=0,EE,000FE010,word,24030d1e
+patch=0,EE,000FE014,word,0000000c
+patch=0,EE,000FE018,word,1040000a
+patch=0,EE,000FE01C,word,00000000
+patch=0,EE,000FE020,word,3c080010
+patch=0,EE,000FE024,word,8d04e100
+patch=0,EE,000FE028,word,8d05e104
+patch=0,EE,000FE02C,word,8d06e108
+patch=0,EE,000FE030,word,8d07e10c
+patch=0,EE,000FE034,word,0c05a3e0
+patch=0,EE,000FE038,word,00000000
+patch=0,EE,000FE03C,word,3c080010
+patch=0,EE,000FE040,word,ad02e110
+patch=0,EE,000FE044,word,dfbf0000
+patch=0,EE,000FE048,word,03e00008
+patch=0,EE,000FE04C,word,27bd0010
+// Field of view (runtime/src/view.cpp): the angle of the camera passes through 0xFE080, which changes the usual one, 30 degrees, for the one at
+// 0xFE0F4 unless that is 0.
+patch=0,EE,00163C08,word,0c03f820
+patch=0,EE,000FE080,word,3c080010
+patch=0,EE,000FE084,word,8d09e0f4
+patch=0,EE,000FE088,word,11200007
+patch=0,EE,000FE08C,word,3c0a3f06
+patch=0,EE,000FE090,word,354a0a92
+patch=0,EE,000FE094,word,440b6000
+patch=0,EE,000FE098,word,156a0003
+patch=0,EE,000FE09C,word,00000000
+patch=0,EE,000FE0A0,word,44896000
+patch=0,EE,000FE0A4,word,00000000
+patch=0,EE,000FE0A8,word,0804fabc
+patch=0,EE,000FE0AC,word,00000000

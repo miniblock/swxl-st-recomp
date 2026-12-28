@@ -26,7 +26,7 @@ namespace Samurai {
             Check(!text.Replace("\r\n","").Contains("\n"),"config CRLF");
             report.Add("PASS: atomic config edit preserves BOM, UTF-16, comments, order and CRLF; adds missing keys.");
             Put(fixture,"config.ini","RESOLUCION_INTERNA=3\r\nSONIDO=estereo\r\nBOTONES=ps5\r\n; viejo\r\n");ini=new Ini(config);ini.Save(config,true);
-            Check(ini["INTERNAL_RESOLUTION"]=="3"&&ini["SOUND"]=="stereo"&&File.ReadAllText(config).Contains("BUTTONS=shapes"),"legacy config translated");
+            Check(ini["INTERNAL_RESOLUTION"]=="3"&&ini["SOUND"]=="stereo"&&File.ReadAllText(config).Contains("BUTTONS=playstation"),"legacy config translated");
             report.Add("PASS: legacy configuration keys/values translated.");
             Check(Shell.ParseRecord("Record: floor 6, 321 KO")=="Record: floor 6, 321 KO"&&Shell.ParseRecord("Record: piso 6, 321 KO")=="Record: floor 6, 321 KO","record language compatibility");
             Check(Shell.ParseRecord("Last run: floor 2, 10 KO\r\nRecord: floor 6, 321 KO")=="Record: floor 6, 321 KO"&&Shell.ParseRecord("Last run: floor 2, 10 KO")==null,"best record, not last run");
@@ -41,11 +41,20 @@ namespace Samurai {
             Check(Atomic.Hash(userCard)==userCardHash,"seed never overwrites an existing card");
             File.Delete(userCard);CardSeed.Ensure(cards,null);
             report.Add("PASS: new formatted cards seeded; existing cards never overwritten.");
-            foreach(string game in new[]{"xl","sw1","purgatory"})foreach(string aspect in new[]{"16:9","4:3"})foreach(string buttons in new[]{"xbox","shapes","classic"}) {
+            foreach(string game in new[]{"xl","sw1","purgatory"})foreach(string aspect in new[]{"16:9","16:10","4:3"})foreach(string buttons in new[]{"xbox","playstation"}) {
                 ini=new Ini("");ini["ASPECT"]=aspect;ini["BUTTONS"]=buttons;ini["ANTIALIASING"]="2";
                 var c=Command.Build(fixture,game,ini);Check(c.Env["PS2_SCALE"]=="4","AA resolution");
-                Check(c.Args.Contains("--widescreen")== (game=="purgatory"||aspect=="16:9"),"widescreen switch");
+                ini["INTERNAL_RESOLUTION"]="6";Check(Command.Build(fixture,game,ini).Env["PS2_SCALE"]=="6","AA never lowers the resolution");
+                Check(c.Args.Contains("--widescreen")== (game=="purgatory"||aspect!="4:3"),"widescreen switch");
+                Check(c.Env.ContainsKey("PS2_ASPECT")==(aspect=="16:10"),"16:10 switch");
             }
+            Check(Command.Resolutions(true)[1]=="1280x720"&&Command.Resolutions(true)[5]=="3840x2160"&&Command.Resolutions(false)[1]=="1280x960"&&Command.Resolutions(false)[5]=="3840x2880","resolution names");
+            Ini.TestTallScreen=true;
+            Check(new Ini("")["ASPECT"]=="16:10","new installation on a 16:10 screen");
+            string kept=Path.Combine(fixture,"kept.ini");File.WriteAllText(kept,"ASPECT=16:9\r\n");
+            Check(new Ini(kept)["ASPECT"]=="16:9"&&new Ini(kept)["ANISOTROPIC"]=="0","existing settings kept on a 16:10 screen");
+            File.Delete(kept);Ini.TestTallScreen=null;
+            Check(Command.Resolutions(true,true)[1]=="1280x800"&&Command.FieldsOfView(true,true)[0].StartsWith("49"),"16:10 names");
             Environment.SetEnvironmentVariable("PS2_TEST_INHERITED","bad");
             Check(!Command.Build(fixture,"xl",new Ini("")).StartInfo().EnvironmentVariables.ContainsKey("PS2_TEST_INHERITED"),"PS2 environment cleared");
             Environment.SetEnvironmentVariable("PS2_TEST_INHERITED",null);
@@ -94,7 +103,7 @@ namespace Samurai {
             var phase=Stopwatch.StartNew();
             install.Run(discs,CancellationToken.None,(p,s)=>{},0);
             Check(File.Exists(Path.Combine(root,"Samurai Warriors.exe"))&&File.Exists(Path.Combine(root,"discs\\SW-XL.iso")),"fresh install");
-            Check(File.Exists(Path.Combine(system,"Desktop\\Samurai Warriors.lnk.test")),"redirected shortcuts");
+            Check(File.Exists(Path.Combine(system,"Desktop\\Samurai Warriors.lnk")),"redirected shortcuts");
             report.Add("PASS: actual payload installed with hardlinked real ISOs into accented/spaced path; "+phase.Elapsed.TotalSeconds.ToString("0.00")+" seconds; shortcuts and uninstall entry redirected.");
             foreach(string game in new[]{"xl","sw1","purgatory"}) {
                 var command=Command.Build(root,game,new Ini(Path.Combine(root,"config.ini")));
@@ -135,7 +144,7 @@ namespace Samurai {
             if(ownsApp)app=new System.Windows.Application{ShutdownMode=System.Windows.ShutdownMode.OnExplicitShutdown};
             var oldContext=SynchronizationContext.Current;
             SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
-            var window=new Shell(root,null,null){ShowActivated=false,ShowInTaskbar=false,
+            var window=new Shell(root,null){ShowActivated=false,ShowInTaskbar=false,
                 WindowStartupLocation=System.Windows.WindowStartupLocation.Manual,Left=-30000,Top=-30000};
             try {
                 Environment.SetEnvironmentVariable("SWXL_TEST_CLICKS",log);

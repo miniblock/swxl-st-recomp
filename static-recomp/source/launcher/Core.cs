@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -40,7 +40,7 @@ namespace Samurai {
         internal readonly Dictionary<string,string> Values = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
         internal string[] Lines;
         internal Encoding Encoding;
-        internal static readonly string[] Keys = {"INTERNAL_RESOLUTION","ASPECT","HUD_4_3","BUTTONS","ANTIALIASING","SOUND","AUTO_IMPORT","HD_TEXTURES","FULLSCREEN","FIRST_CONTROLLER_PLAYER","KEYBOARD_PLAYER"};
+        internal static readonly string[] Keys = {"INTERNAL_RESOLUTION","ASPECT","FIELD_OF_VIEW","HUD_4_3","BUTTONS","ANTIALIASING","ANISOTROPIC","LOCK_ON","CAMERA_SPEED","CAMERA_INVERT_X","CAMERA_INVERT_Y","SOUND","AUTO_IMPORT","HD_TEXTURES","FULLSCREEN","FIRST_CONTROLLER_PLAYER","KEYBOARD_PLAYER"};
         internal Ini(string path) {
             Encoding=new UTF8Encoding(false);
             string text=Resources.Text("default.ini");
@@ -55,21 +55,28 @@ namespace Samurai {
             Lines=Regex.Split(text.TrimEnd('\r','\n'),"\r\n|\n|\r");
             foreach(string line in Regex.Split(Resources.Text("default.ini"),"\r\n|\n")) Parse(line);
             foreach(string line in Lines) Parse(line);
+            // A new installation (no file yet) on a 16:10 screen, such as the Steam Deck's, starts in 16:10. A file that exists is left alone.
+            if(!File.Exists(path)&&(TestTallScreen??TallScreen))Values["ASPECT"]="16:10";
             if(Values["FIRST_CONTROLLER_PLAYER"]!="1"&&Values["FIRST_CONTROLLER_PLAYER"]!="2")Values["FIRST_CONTROLLER_PLAYER"]="1";
             if(!new[]{"0","1","2"}.Contains(Values["KEYBOARD_PLAYER"]))Values["KEYBOARD_PLAYER"]="1";
         }
+        internal static bool? TestTallScreen;
+        static bool TallScreen { get {
+            double h=System.Windows.SystemParameters.PrimaryScreenHeight;
+            return h>0&&Math.Abs(System.Windows.SystemParameters.PrimaryScreenWidth/h-1.6)<.01;
+        } }
         void Parse(string line) {
             var m=Regex.Match(line,@"^\s*([^;#=\s]+)\s*=\s*(.*?)\s*$");
             if(!m.Success)return;
             string key=Names.Part(m.Groups[1].Value),value=Names.Part(m.Groups[2].Value);
             if(key.Equals("BUTTONS",StringComparison.OrdinalIgnoreCase)) { // names used by earlier versions
-                value=value.ToLowerInvariant();value=value=="ps5"?"shapes":value=="ps2"?"classic":value;
+                value=value.ToLowerInvariant();if(value!="xbox")value="playstation";
             }
             Values[key]=value;
         }
         // Comments written by the previous version, replaced by today's text. The player's own comments are never touched.
-        static readonly string[] OldComments={"; 1 = original PS2, 2 =","; xbox, ps5, ps2.","; 1 = enhanced textures, 0 = original PS2"};
-        static readonly string[] NewComments={"; 1 = original, 2 =","; xbox, shapes (modern)","; 1 = enhanced textures (needs"};
+        static readonly string[] OldComments={"; 1 = original PS2, 2 =","; 1 = original, 2 = recommended, 3 = sharp","; xbox, ps5, ps2.","; xbox, shapes (modern)","; 1 = enhanced textures, 0 = original PS2"};
+        static readonly string[] NewComments={"; 1 = 720x480","; 1 = 720x480","; xbox, playstation.","; xbox, playstation.","; 1 = enhanced textures"};
         static string[] DefaultLines { get { return Regex.Split(Resources.Text("default.ini").TrimEnd('\r','\n'),"\r\n|\n"); } }
         static string Comment(string line) {
             int i=Array.FindIndex(OldComments,s=>line.StartsWith(s,StringComparison.Ordinal));
@@ -139,6 +146,18 @@ namespace Samurai {
     sealed class Command {
         internal string Exe, Args, Log, Root;
         internal readonly SortedDictionary<string,string> Env=new SortedDictionary<string,string>();
+        // The picture's size at each step of the internal resolution: 640 dots across a step, and as many lines as its shape gives them.
+        internal static string[] Resolutions(bool wide,bool sixteenTen=false) {
+            if(wide&&sixteenTen)return Enumerable.Range(1,6).Select(n=>640*n+"x"+400*n).ToArray();
+            var s=Enumerable.Range(1,6).Select(n=>640*n+"x"+(wide?360:480)*n).ToArray();if(wide)s[0]="720x480";return s;
+        }
+        // Degrees across the picture for each value of FIELD_OF_VIEW; a 4:3 picture sees fewer (host/quickmenu.cpp says the same).
+        internal static readonly string[] SpeedSteps={"1","2","3","4","5","6","7","8","9","10"};
+        internal static readonly string[] FieldSteps={"54","60","65","70","75","80"};
+        internal static string[] FieldsOfView(bool wide,bool sixteenTen=false) {
+            var degrees=wide?(sixteenTen?new[]{"49","55","60","64","69","74"}:FieldSteps):new[]{"42","47","51","56","60","64"};
+            return degrees.Select((d,i)=>d+"°"+(i==0?" · Original":i==2?" · Recommended":"")).ToArray();
+        }
         internal static string Quote(string s) { return "\""+s.Replace("\"","\\\"")+"\""; }
         internal static Command Build(string root,string game,Ini ini) {
             if(game!="xl" && game!="sw1" && game!="purgatory") throw new ArgumentException("Choose a valid game.");
@@ -156,11 +175,20 @@ namespace Samurai {
             c.Args+=ini["FULLSCREEN"]=="1"?" --fullscreen":" --window";
             c.Log="data\\"+(p?"purgatory":dir)+"\\last.log";
             c.Env["PS2_SURROUND"]=ini["SOUND"]=="5.1"?"1":"0";
+            if(ini["ASPECT"]=="16:10")c.Env["PS2_ASPECT"]="16:10"; // the 16:9 program makes the narrower picture
+            c.Env["PS2_FOV"]=FieldSteps.Contains(ini["FIELD_OF_VIEW"])?ini["FIELD_OF_VIEW"]:"54";
+            c.Env["PS2_LOCK_ON"]=ini["LOCK_ON"]=="0"?"0":"1"; c.Env["PS2_WHISTLE"]="1";
+            int speed;if(!Int32.TryParse(ini["CAMERA_SPEED"],out speed)||speed<1||speed>10)speed=5;
+            c.Env["PS2_CAMERA_SPEED"]=speed.ToString();
+            c.Env["PS2_CAMERA_INVERT_X"]=ini["CAMERA_INVERT_X"]=="1"?"1":"0";c.Env["PS2_CAMERA_INVERT_Y"]=ini["CAMERA_INVERT_Y"]=="1"?"1":"0";
+            c.Env["PS2_CONFIG_INI"]=Path.Combine(c.Root,"config.ini"); // F1 writes the field of view back
             c.Env["PS2_AA"]=ini["ANTIALIASING"]=="0"?"0":"1";
+            c.Env["PS2_ANISO"]=new[]{"4","8","16"}.Contains(ini["ANISOTROPIC"])?ini["ANISOTROPIC"]:"0";
             c.Env["PS2_PAD_XBOX"]=ini["BUTTONS"]=="xbox"?"1":"0";
             c.Env["PS2_FIRST_CONTROLLER_PLAYER"]=ini["FIRST_CONTROLLER_PLAYER"]=="2"?"2":"1";
             c.Env["PS2_KEYBOARD_PLAYER"]=new[]{"0","1","2"}.Contains(ini["KEYBOARD_PLAYER"])?ini["KEYBOARD_PLAYER"]:"1";
-            c.Env["PS2_SCALE"]=ini["ANTIALIASING"]=="2"?"4":ini["INTERNAL_RESOLUTION"];
+            int scale;if(!Int32.TryParse(ini["INTERNAL_RESOLUTION"],out scale)||scale<1||scale>6)scale=2;
+            c.Env["PS2_SCALE"]=(ini["ANTIALIASING"]=="2"?Math.Max(4,scale):scale).ToString();
             c.Env["PS2_HUD_43"]=ini["HUD_4_3"]; c.Env["PS2_HUD_BG"]=ini["HUD_4_3"]=="0"?"0":"1";
             c.Env["PS2_DIRECT_PICTURE"]="1"; c.Env["PS2_WINDOW_TITLE"]=title; c.Env["PS2_TEX_PRELOAD"]="1";
             if(!sw) {
@@ -175,15 +203,18 @@ namespace Samurai {
                 c.Env["PS2_PURGATORY_POOL"]=Path.Combine(c.Root,"data\\purgatory\\tower.bin");
                 c.Env["PS2_PURGATORY_RECORD"]=Path.Combine(c.Root,"data\\purgatory\\progress.txt");
             }
-            string buttons=ini["BUTTONS"], suffix=buttons=="xbox"||buttons=="shapes"?"_"+buttons:"", tex="";
+            string suffix=ini["BUTTONS"]=="xbox"?"_xbox":"_shapes", tex="";
             Action<string> choose=rel=>{if(File.Exists(Path.Combine(c.Root,rel)))tex=Path.Combine(c.Root,rel);};
-            // Without the HD pack: the button symbols, plus Purgatory Castle's own signs.
-            if(suffix.Length>0) choose("textures\\buttons"+suffix+"\\textures_index.tsv");
-            if(p) choose("textures\\purgatory\\textures_index"+suffix+".tsv");
-            if(ini["HD_TEXTURES"]=="1" && HdPack.Installed(c.Root)) {
+            // Purgatory Castle's own signs, and the button symbols that versions up to 1.2 installed.
+            choose("textures\\buttons"+suffix+"\\textures_index.tsv");
+            if(p){choose("textures\\purgatory\\textures_index.tsv");choose("textures\\purgatory\\textures_index"+suffix+".tsv");}
+            bool hd=ini["HD_TEXTURES"]=="1" && HdPack.Installed(c.Root);
+            if(hd) {
                 choose(HdPack.Index);
                 choose("textures\\textures_index"+(p?"_purgatory":"")+suffix+".tsv");
             }
+            // The HD interface is used with or without the HD textures.
+            choose(HdPack.GuiFolder+"index"+suffix+(p?"_purgatory":"")+(hd?"_hd":"")+".tsv");
             // Empty variables are absent in cmd.exe too.
             if(tex.Length>0) c.Env["PS2_TEX_OVERRIDES"]=tex;
             return c;
@@ -255,6 +286,8 @@ namespace Samurai {
         }
         internal static string Size(long n) { return (n/1073741824.0).ToString("0.0")+" GB"; }
         [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern bool CreateHardLink(string name,string existing,IntPtr reserved);
+        // A second name for the same file, or a copy where the drive has no such thing.
+        internal static void Link(string from,string to){if(!CreateHardLink(to,from,IntPtr.Zero))File.Copy(from,to);}
         internal void Place(string root,CancellationToken cancel,Action<double,string> progress,bool forceCopy=false) {
             string dest=Path.Combine(root,"discs\\"+(Game=="xl"?"SW-XL.iso":"SW1.iso"));
             if(String.Equals(dest,FileName,StringComparison.OrdinalIgnoreCase))return;

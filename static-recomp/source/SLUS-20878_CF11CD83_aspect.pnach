@@ -1,0 +1,10 @@
+gametitle=SLUS-20878_CF11CD83
+
+// Only for the 16:9 builds, after ElHecht's widescreen words: the camera's zoom and ratio are read from RAM, 0xFE0F8 and 0xFE0FC, instead of being
+// built into the code, so that the same program also serves 16:10 (PS2_ASPECT=16:10, runtime/src/view.cpp). The values here are those of 16:9.
+patch=0,EE,000FE0F8,word,43280000 // 168.0, zoom (16:10: 186.6667)
+patch=0,EE,000FE0FC,word,3F400000 // 0.75, ratio (16:10: 0.83333)
+patch=1,EE,0013eb18,word,3c020010 // lui $v0, 0x10
+patch=1,EE,0013eb20,word,c441e0f8 // lwc1 $f1, -0x1f08($v0)
+patch=1,EE,0013ed08,word,3c010010 // lui $at, 0x10
+patch=1,EE,0013ed0c,word,c43ee0fc // lwc1 $f30, -0x1f04($at)

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -38,19 +38,33 @@ namespace Samurai {
                     var ini=new Ini(Path.Combine(root,"config.ini"));
                     Atomic.Text(output,Command.Build(root,Option("--play","xl"),ini).Describe());return 0;
                 }
-                if(Has("--self-test")){Tests.Run(Option("--self-test",root),Option("--package",exe));return 0;}
+                if(Has("--self-test")){Tests.Run(Option("--self-test",root),Option("--package",exe));return 0;} // with an installed launcher
                 if(Has("--self-test-core")){Tests.Run(Option("--self-test-core",root),exe,true);return 0;}
                 if(Has("--update-to")) { // unattended install or update; keeps the discs that are already there
                     string log=Option("--log",null);
                     try {
                         var silent=new Install{Root=Path.GetFullPath(Option("--update-to",root)),Package=Package.Find(exe),SystemRoot=Option("--test-system",null)};
+                        var given=new[]{"--sw1","--xl"}.Select(o=>Option(o,null)).Where(f=>f!=null).Select(f=>Disc.Inspect(f)).ToList(); // the two disc images, for a new installation
+                        if(silent.SystemRoot!=null)Forge.TestCache=Option("--test-cache",null);
                         string zip=Option("--hd-pack",null);
                         HdPack pack=zip==null?null:HdPack.Inspect(zip); // a wrong file stops here, before anything changes
-                        silent.Run(new List<Disc>(),CancellationToken.None,(p,m)=>{},silent.SystemRoot==null?0:Int32.Parse(Option("--fail-after","0")));
+                        silent.Run(given,CancellationToken.None,(p,m)=>{},silent.SystemRoot==null?0:Int32.Parse(Option("--fail-after","0")));
                         string packProblem=null;
                         if(pack!=null)try{silent.AddPack(pack,CancellationToken.None,(p,m)=>{});}catch(Exception e){packProblem="HD PACK NOT ADDED: "+e.Message+"\r\n";}
                         if(log!=null)Atomic.Text(log,"OK\r\n"+packProblem+(pack!=null&&packProblem==null?"HD pack added\r\n":"")+String.Join("\r\n",silent.Warnings.ToArray()));
                         return packProblem==null?0:2;
+                    } catch(Exception e) {if(log!=null)Atomic.Text(log,"FAILED\r\n"+e);return 1;}
+                }
+                if(Has("--create-hd")) { // the same as the launcher's HD Textures card, without windows
+                    string log=Option("--log",null);
+                    try {
+                        double? minutes=HdMaker.Estimate(Path.Combine(root,HdMaker.Tools),HdMaker.Scratch(),CancellationToken.None);
+                        if(minutes==null)throw new InvalidOperationException("The graphics card cannot create the HD textures.");
+                        if(log!=null)Atomic.Text(log,"ESTIMATE "+minutes.Value.ToString("0.0",System.Globalization.CultureInfo.InvariantCulture)+"\r\n");
+                        HdMaker.Make(root,CancellationToken.None,(p,m)=>{});var clock=startup.Elapsed;
+                        var add=new Install{Root=root,SystemRoot=Option("--test-system",null)};
+                        add.AddMade(CancellationToken.None,(p,m)=>{},add.SystemRoot==null?0:Int32.Parse(Option("--fail-after","0")));
+                        if(log!=null)Atomic.Text(log,"OK\r\nestimated "+minutes.Value.ToString("0.0",System.Globalization.CultureInfo.InvariantCulture)+", took "+clock.TotalMinutes.ToString("0.0",System.Globalization.CultureInfo.InvariantCulture)+" minutes, "+HdMaker.Repeated+" repeats, "+HdMaker.Plain+" plain\r\n");return 0;
                     } catch(Exception e) {if(log!=null)Atomic.Text(log,"FAILED\r\n"+e);return 1;}
                 }
                 if(Has("--add-hd-pack")) { // the same as the launcher's HD Texture Pack card, without windows
@@ -71,7 +85,15 @@ namespace Samurai {
                     if(w!=null)w.Message("Something went wrong","Your saved games have not been removed.\n\n"+e.Exception.Message,null);
                 };
                 Package package=Has("--launcher")?null:Package.Find(exe);
-                var window=new Shell(root,package,Option("--test-system",null));
+                if(package!=null) {
+                    var setup=new SetupWindow(package,Option("--test-system",null));string pictures=Option("--capture",null);app.MainWindow=setup;
+                    if(pictures!=null) {
+                        setup.ShowActivated=false;setup.ShowInTaskbar=false;setup.WindowStartupLocation=WindowStartupLocation.Manual;setup.Left=-30000;setup.Top=-30000;
+                        setup.ContentRendered+=(s,e)=>{setup.Capture(pictures,Option("--sw1",null),Option("--xl",null));setup.Close();};
+                    }
+                    app.Run(setup);return 0;
+                }
+                var window=new Shell(root,Option("--test-system",null));
                 if(Has("--startup-test")){window.ShowActivated=false;window.ShowInTaskbar=false;window.WindowStartupLocation=WindowStartupLocation.Manual;window.Left=-30000;window.Top=-30000;}
                 app.MainWindow=window;
                 string capture=Option("--capture",Option("--captura",null));
@@ -81,7 +103,6 @@ namespace Samurai {
                     app.Run(window);return 0;
                 }
                 if(Has("--uninstall")) window.UninstallView();
-                else if(package!=null)window.Welcome();
                 else window.MainView();
                 if(Has("--startup-test"))window.ContentRendered+=(s,e)=>{Atomic.Text(Option("--startup-test",null),startup.Elapsed.TotalMilliseconds.ToString("0.00"));window.Close();};
                 if(Has("--play"))window.Loaded+=async(s,e)=>await window.Play(Option("--play","xl"));
@@ -104,20 +125,18 @@ namespace Samurai {
     }
     sealed partial class Shell : Window {
         string root,selected="xl",view="main";
-        readonly Package package; readonly string systemRoot;
+        readonly string systemRoot;
         Ini ini; Grid canvas,body; StackPanel footer; TextBlock heading,subtitle;
         FontFamily titleFont; readonly Brush gold=new SolidColorBrush(Color.FromRgb(229,205,152)), white=new SolidColorBrush(Color.FromRgb(241,239,230)),muted=new SolidColorBrush(Color.FromRgb(179,183,189));
         readonly Dictionary<string,Disc> discs=new Dictionary<string,Disc>();
-        CancellationTokenSource operation; bool busy,playing,capture,captureHd; HdPack hdPack;
-        string destination; ProgressBar progressBar; TextBlock progressText,folderInfo;
-        Button next,playButton;
-        CheckBox playNow; TextBox folder;
+        CancellationTokenSource operation; bool busy,playing,capture,captureHd;
+        ProgressBar progressBar; TextBlock progressText;
+        Button playButton;
         Mutex gameLock;
-        internal Shell(string root,Package package,string systemRoot) {
-            this.root=Path.GetFullPath(root);this.package=package;this.systemRoot=systemRoot;
+        internal Shell(string root,string systemRoot) {
+            this.root=Path.GetFullPath(root);this.systemRoot=systemRoot;
             ini=new Ini(Path.Combine(root,"config.ini"));
-            destination=SystemEntries.Installed()??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs\\Samurai Warriors");
-            Title=package==null?"Samurai Warriors":"Samurai Warriors Setup";InstallChrome();
+            Title="Samurai Warriors";InstallChrome();
             WindowStartupLocation=WindowStartupLocation.CenterScreen;Background=new SolidColorBrush(Color.FromRgb(13,16,22));
             Icon=Image("samurai.png");FontFamily=new FontFamily("Segoe UI");FontSize=15;Foreground=white;
             try {titleFont=Fonts.GetFontFamilies(new Uri("pack://application:,,,/"),"./resources/").First();}catch {titleFont=new FontFamily("Georgia");}
@@ -170,7 +189,7 @@ namespace Samurai {
         internal async Task Play(string game) {
             if(busy||playing)return;
             string reason=Reason(game);
-            if(reason!=null){Discs(false);return;}
+            if(reason!=null){Discs();return;}
             string req=Install.Requirements();if(req!=null){Message("This PC is not supported",req,MainView);return;}
             if(Install.Busy(root)){Message("A game is already running","Close the game before starting another one.",MainView);return;}
             string identity;
@@ -189,6 +208,7 @@ namespace Samurai {
                     process.Start();playing=true;Hide();
                     Task error=process.StandardError.BaseStream.CopyToAsync(file),output=process.StandardOutput.BaseStream.CopyToAsync(Stream.Null);
                     await Task.Run(()=>process.WaitForExit());await Task.WhenAll(error,output);
+                    ini=new Ini(Path.Combine(root,"config.ini")); // F1 in the game may have changed it
                     Show();Activate();
                     if(process.ExitCode!=0&&clock.Elapsed.TotalSeconds<30)Message("The game could not start","Your saved games are safe. Try Recommended settings, or open the log to see more details.",MainView,log);
                     else MainView();
@@ -202,80 +222,64 @@ namespace Samurai {
         void SaveSettings() {
             ini.Save(Path.Combine(root,"config.ini"),false);
         }
-        internal void Welcome() {
-            DrawWelcome();
+        internal void Discs() {
+            DrawDiscs();
         }
-        internal void Folder() {
-            Frame("Choose a folder","Setup keeps your saved games, disc images and settings when updating.","folder");
-            var panel=new StackPanel{Width=830,HorizontalAlignment=HorizontalAlignment.Left};
-            panel.Children.Add(Serif("Where should the game live?",27));
-            panel.Children.Add(Text("Choose a folder on this PC. A drive with plenty of free space is best.",16,muted));
-            var row=new DockPanel{Margin=new Thickness(0,24,0,20)};
-            var browse=Button("Browse...",()=>{
-                using(var dialog=new System.Windows.Forms.FolderBrowserDialog{Description="Choose the Samurai Warriors installation folder",SelectedPath=destination})
-                    if(dialog.ShowDialog()==System.Windows.Forms.DialogResult.OK)folder.Text=dialog.SelectedPath;
-            });DockPanel.SetDock(browse,Dock.Right);row.Children.Add(browse);
-            folder=new TextBox{Text=destination,FontSize=16,Padding=new Thickness(12),Margin=new Thickness(0,0,12,0),VerticalContentAlignment=VerticalAlignment.Center};row.Children.Add(folder);panel.Children.Add(row);
-            folderInfo=Text("",16,white);panel.Children.Add(folderInfo);
-            var explanation=Text("Updating a copied installation? Select its existing folder.\nA verified backup of saved games is made before migration.",15,muted);explanation.Margin=new Thickness(0,30,0,0);panel.Children.Add(explanation);
-            folder.TextChanged+=(s,e)=>FolderSpace();body.Children.Add(panel);
-            next=Button("Next",()=>{
-                try {
-                    destination=Path.GetFullPath(folder.Text);
-                    string req=Install.Requirements();if(req!=null){Message("This PC is not supported",req,Folder);return;}
-                    SafePath.Check(destination,Path.Combine(destination,"check"));
-                    if(package!=null&&Install.Free(destination)<package.Expanded+256L*1024*1024){Message("Not enough free space","Choose another drive, or free some space before continuing.",Folder);return;}
-                    if(Directory.Exists(destination)&&Directory.EnumerateFileSystemEntries(destination).Any()&&!Directory.Exists(Path.Combine(destination,"bin"))) {
-                        Message("Choose an empty folder","This folder already contains other files. Choose an empty folder or an existing Samurai Warriors installation.",Folder);return;
-                    }
-                    Discs(true);
-                }catch(Exception e){Message("This folder cannot be used",e.Message,Folder);}
-            });footer.Children.Add(Button("Back",Welcome));footer.Children.Add(next);footer.Children.Add(Button("Cancel",Close));FolderSpace();
-        }
-        void FolderSpace() {
-            try{
-                destination=Path.GetFullPath(folder.Text);
-                bool update=Directory.Exists(Path.Combine(destination,"bin"));
-                folderInfo.Text=(update?"Existing installation found · Update\r\n\r\n":"New installation\r\n\r\n")+
-                    "Setup needs at least "+Disc.Size(package==null?2L*1024*1024*1024:package.Expanded+256L*1024*1024)+" free, plus disc images if copied.\r\n"+
-                    Disc.Size(Install.Free(destination))+" available on "+Path.GetPathRoot(destination);
-                if(next!=null)next.Content=update?"Update":"Next";
-            }catch {folderInfo.Text="Enter a valid local folder path."; }
-        }
-        internal void Discs(bool setup) {
-            DrawDiscs(setup);
-        }
-        async Task AddDiscs(string[] paths,bool setup) {
+        async Task AddDiscs(string[] paths) {
             if(busy)return;busy=true;operation=new CancellationTokenSource();
             try {
                 foreach(string path in paths) {
                     if(await Task.Run(()=>HdPack.LooksLikeZip(path))) {
                         var pack=await Task.Run(()=>HdPack.Inspect(path));
-                        if(!setup) {
-                            Progress("Adding HD textures","Your ZIP file will not be changed.",false);confirmStop=true;stopText=StopPack;
-                            var install=new Install{Root=root,SystemRoot=systemRoot};
-                            await Task.Run(()=>install.AddPack(pack,operation.Token,Report));
-                            ini=new Ini(Path.Combine(root,"config.ini"));
-                        } else hdPack=pack;
+                        Progress(pack.Gui?"Adding the HD interface":"Adding HD textures","Your ZIP file will not be changed.");confirmStop=true;stopText=StopPack;
+                        var install=new Install{Root=root,SystemRoot=systemRoot};
+                        await Task.Run(()=>install.AddPack(pack,operation.Token,Report));
+                        ini=new Ini(Path.Combine(root,"config.ini"));
                         continue;
                     }
                     var d=await Task.Run(()=>Disc.Inspect(path));
-                    if(!setup) {
-                        Progress("Adding your disc","Your original image will not be changed.",false);
-                        await Task.Run(()=>d.Place(root,operation.Token,Report));
-                    }
+                    Progress("Adding your disc","Your original image will not be changed.");
+                    await Task.Run(()=>d.Place(root,operation.Token,Report));
                     discs[d.Game]=d;
                 }
-                Discs(setup);
-            }catch(OperationCanceledException){Discs(setup);}
-            catch(Exception e){Message("This file could not be added",e.Message,()=>Discs(setup));}
+                Discs();
+            }catch(OperationCanceledException){Discs();}
+            catch(Exception e){Message("This file could not be added",e.Message,()=>Discs());}
             finally{busy=false;operation.Dispose();operation=null;}
             ClosedAfterStop();
         }
-        async Task SearchDiscs(bool setup) {
+        // What creating the HD textures means for this PC, before it starts.
+        async void HdOffer() {
+            if(!capture&&!(DiscReady("sw1")&&DiscReady("xl"))){Message("Both discs are needed","The HD textures are made from your own Samurai Warriors and Xtreme Legends discs. Add them first.",()=>Discs());return;}
+            Frame("HD TEXTURES","Made on this PC, from your own discs","hd");
+            var panel=new StackPanel{Width=860,HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Center};
+            panel.Children.Add(Serif(HdMaker.Started(root)?"Continue where you left off":"Enlarge the original textures with AI",32));
+            var about=Text("Your graphics card does all the work, so the PC may be slow and its fans louder meanwhile.\nThe result is made by AI: some details may look different from the original.\nYou can stop at any time and continue later. The game keeps working as it is until everything is ready.\nIt needs "+Disc.Size(HdMaker.Space)+" of free space.",17,white);about.Margin=new Thickness(0,20,0,24);panel.Children.Add(about);
+            var time=Serif(capture?"Estimated time on this PC: about 25 minutes":"Testing your graphics card...",24);time.Foreground=gold;panel.Children.Add(time);body.Children.Add(panel);
+            var stop=new CancellationTokenSource();var create=Button("Create",()=>{stop.Cancel();CreateHd();});footer.Children.Add(create);footer.Children.Add(Button("Back",()=>{stop.Cancel();Discs();}));
+            if(capture)return;
+            create.IsEnabled=false;double? minutes=null;
+            try{minutes=await Task.Run(()=>HdMaker.Estimate(Path.Combine(root,HdMaker.Tools),HdMaker.Scratch(),stop.Token));}catch(OperationCanceledException){return;}catch(Exception){}
+            if(stop.IsCancellationRequested)return;
+            create.IsEnabled=minutes!=null;time.Text=minutes==null?"This PC's graphics card cannot create them: it needs Vulkan. Updating its driver may help.":"Estimated time on this PC: "+HdMaker.Say(minutes.Value)+(HdMaker.Started(root)?" in total":"");
+            if(minutes!=null)create.Focus();
+        }
+        async void CreateHd() {
             if(busy)return;busy=true;operation=new CancellationTokenSource();
-            Progress("Finding your files","Checking Downloads, Desktop, Documents, the setup folder and DVD drives.",false);
-            var found=new List<string>();bool packFound=false;
+            Progress("Creating HD textures","You can use the PC meanwhile, though it may be slow.");confirmStop=true;stopText=StopMade;
+            try {
+                var install=new Install{Root=root,SystemRoot=systemRoot};var token=operation.Token;
+                await Task.Run(()=>{HdMaker.Make(root,token,(p,s)=>Report(.97*p,s));install.AddMade(token,(p,s)=>Report(.97+.03*p,s));});
+                ini=new Ini(Path.Combine(root,"config.ini"));Discs();
+            }catch(OperationCanceledException){Discs();}
+            catch(Exception e){Message("The HD textures could not be created",e.Message,()=>Discs());}
+            finally{busy=false;operation.Dispose();operation=null;}
+            ClosedAfterStop();
+        }
+        async Task SearchDiscs() {
+            if(busy)return;busy=true;operation=new CancellationTokenSource();
+            Progress("Finding your files","Checking Downloads, Desktop, Documents, the game folder and DVD drives.");
+            var found=new List<string>();bool packFound=false,guiFound=false;
             try{
                 var token=operation.Token;
                 await Task.Run(()=>{
@@ -283,11 +287,11 @@ namespace Samurai {
                         token.ThrowIfCancellationRequested();
                         string[] files;try{files=Directory.GetFiles(dir,"*.iso",SearchOption.TopDirectoryOnly);}catch(UnauthorizedAccessException){continue;}catch(IOException){continue;}
                         foreach(string file in files){token.ThrowIfCancellationRequested();try{Disc d=Disc.Inspect(file);if(!discs.ContainsKey(d.Game)){discs[d.Game]=d;found.Add(file);}}catch(InvalidDataException){}catch(IOException){}catch(UnauthorizedAccessException){}}
-                        if(DiscReady("hd",setup)||packFound)continue;
+                        if((DiscReady("hd")||packFound)&&(GuiReady||guiFound))continue;
                         try{files=Directory.GetFiles(dir,"*.zip",SearchOption.TopDirectoryOnly);}catch(UnauthorizedAccessException){continue;}catch(IOException){continue;}
                         foreach(string file in files) {
                             token.ThrowIfCancellationRequested();
-                            try{var p=HdPack.Inspect(file);packFound=true;if(setup)hdPack=p;found.Add(file);break;}catch(InvalidDataException){}catch(IOException){}catch(UnauthorizedAccessException){}
+                            try{var p=HdPack.Inspect(file);if(p.Gui?GuiReady||guiFound:DiscReady("hd")||packFound)continue;if(p.Gui)guiFound=true;else packFound=true;found.Add(file);}catch(InvalidDataException){}catch(IOException){}catch(UnauthorizedAccessException){}
                         }
                     }
                     foreach(var drive in DriveInfo.GetDrives().Where(d=>d.DriveType==DriveType.CDRom)) {
@@ -301,44 +305,23 @@ namespace Samurai {
                     }
                 });
                 busy=false;
-                if(!setup&&found.Count>0)await AddDiscs(found.ToArray(),false);
-                else{Discs(setup);if(found.Count==0)subtitle.Text="Nothing new was found. Choose your files below.";}
-            }catch(OperationCanceledException){Discs(setup);}
-            catch(Exception e){Message("The search could not finish",e.Message,()=>Discs(setup));}
+                if(found.Count>0)await AddDiscs(found.ToArray());
+                else{Discs();subtitle.Text="Nothing new was found. Choose your files below.";}
+            }catch(OperationCanceledException){Discs();}
+            catch(Exception e){Message("The search could not finish",e.Message,()=>Discs());}
             finally{busy=false;if(operation!=null){operation.Dispose();operation=null;}}
             ClosedAfterStop();
         }
-        internal void Progress(string title,string detail,bool setup) {
-            Frame(title,detail,"progress");confirmStop=setup;closeWhenStopped=false;stopText=StopInstall;
+        internal void Progress(string title,string detail) {
+            Frame(title,detail,"progress");confirmStop=false;closeWhenStopped=false;
             var panel=new StackPanel{Width=800,HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Center};
-            panel.Children.Add(Serif(setup?"Preparing your battlefield.":"One moment...",32));
+            panel.Children.Add(Serif("One moment...",32));
             progressBar=new ProgressBar{Minimum=0,Maximum=100,Height=17,Value=capture?57:0,Margin=new Thickness(0,30,0,20),Foreground=new SolidColorBrush(Color.FromRgb(60,123,206)),Background=new SolidColorBrush(Color.FromRgb(29,39,54))};panel.Children.Add(progressBar);
             progressText=Text(capture?"Installing files...":"Preparing files...",15,muted);panel.Children.Add(progressText);
             panel.Children.Add(Text("Your saved games are kept safe. An interrupted update can be resumed.",14,muted));body.Children.Add(panel);
             footer.Children.Add(Button("Cancel",()=>AskStop(false)));
         }
         void Report(double amount,string text) {Dispatcher.Invoke(()=>{if(progressBar!=null)progressBar.Value=amount*100;if(progressText!=null)progressText.Text=text;});}
-        async Task StartInstall() {
-            if(busy)return;
-            bool xl=discs.ContainsKey("xl")||File.Exists(Path.Combine(destination,"discs\\SW-XL.iso"))||File.Exists(Path.Combine(destination,"discos\\SW-XL.iso"));
-            if(!xl){Message("Add Xtreme Legends to continue","Choose its USA disc image (SLUS_210.80). Samurai Warriors is recommended, but you can add it later.",()=>Discs(true));return;}
-            busy=true;operation=new CancellationTokenSource();Progress("Installing Samurai Warriors","Please leave Setup open until it finishes.",true);
-            try{
-                var install=new Install{Root=destination,Package=package,SystemRoot=systemRoot};
-                string packProblem=null;var pack=hdPack;double share=pack==null?1:.75;
-                await Task.Run(()=>install.Run(discs.Values.ToList(),operation.Token,(p,s)=>Report(p*share,s),0));
-                stopText=StopPack;
-                if(pack!=null)try{await Task.Run(()=>install.AddPack(pack,operation.Token,(p,s)=>Report(share+p*(1-share),s)));}
-                    catch(OperationCanceledException){packProblem="It was stopped.";}catch(Exception e){packProblem=e.Message;}
-                root=destination;ini=new Ini(Path.Combine(root,"config.ini"));closeWhenStopped=false;Done(install.Warnings.Count,packProblem);
-            }catch(OperationCanceledException){Message("Installation cancelled","Your previous installation has been restored. Your saved games were not removed.",Folder);}
-            catch(Exception e){Message("Installation could not finish","Your saved games have not been removed.\n\n"+e.Message,Folder);}
-            finally{busy=false;operation.Dispose();operation=null;}
-            ClosedAfterStop();
-        }
-        internal void Done(int warnings,string packProblem=null) {
-            DrawDone(warnings,packProblem);
-        }
         internal void UninstallView() {
             Frame("Uninstall Samurai Warriors","Only files placed by Setup are removed. Your own files are never deleted blindly.","uninstall");
             var panel=new StackPanel{Width=800,HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Center};
@@ -373,19 +356,19 @@ namespace Samurai {
             if(log!=null)footer.Children.Add(Button("Open log",()=>Process.Start(new ProcessStartInfo(log){UseShellExecute=true})));
             footer.Children.Add(Button("Back",back??MainView));
         }
-        void Back(){if(view=="controls"){DrawSettings();return;}if(view=="settings"){ini=new Ini(Path.Combine(root,"config.ini"));MainView();return;}if(package!=null){if(view=="welcome")Close();else if(view=="folder")Welcome();else if(view=="discs")Folder();else Welcome();}else{if(view=="main")Close();else MainView();}}
+        void Back(){if(view=="controls"){DrawSettings();return;}if(view=="hd"){Discs();return;}if(view=="settings"){ini=new Ini(Path.Combine(root,"config.ini"));MainView();return;}if(view=="main")Close();else MainView();}
         internal void Capture(string folderPath) {
             Directory.CreateDirectory(folderPath);capture=true;
             ShowActivated=false;ShowInTaskbar=false;WindowStartupLocation=WindowStartupLocation.Manual;
             Left=-30000;Top=-30000;Show();
             var views=new Dictionary<string,Action>{
                 {"01-main-xl",()=>{selected="xl";MainView();}},{"02-main-sw1",()=>{selected="sw1";MainView();}},{"03-main-purgatory",()=>{selected="purgatory";MainView();}},
-                {"04-settings",()=>{captureHd=true;Settings();}},{"04b-settings-no-pack",()=>{captureHd=false;settingIndex=7;Settings();}},
+                {"04-settings",()=>{captureHd=true;settingsPage=0;settingIndex=1;Settings();}},{"04a-settings-game",()=>{settingsPage=1;settingIndex=2;Settings();}},{"04b-settings-no-pack",()=>{captureHd=false;settingsPage=0;settingIndex=6;Settings();}},
                 {"04c-controls",()=>{settingIndex=0;DrawControls();}},{"04d-controls-keyboard-p2",()=>{ini["KEYBOARD_PLAYER"]="2";DrawControls();}},
                 {"04e-controls-swapped",()=>{ini["KEYBOARD_PLAYER"]="1";ini["FIRST_CONTROLLER_PLAYER"]="2";DrawControls();}},
-                {"05-discs",()=>{settingIndex=0;captureHd=false;Discs(false);}},{"05b-discs-hd-ready",()=>{captureHd=true;Discs(true);}},{"06-welcome",Welcome},{"07-folder",Folder},
-                {"08-installing",()=>Progress("Installing Samurai Warriors","Please leave Setup open until it finishes.",true)},
-                {"08b-stop",()=>{Progress("Installing Samurai Warriors","Please leave Setup open until it finishes.",true);operation=new CancellationTokenSource();AskStop(true);operation=null;}},{"09-done",()=>{closeWhenStopped=false;Done(0);}},{"09b-done-pack-problem",()=>Done(1,"The HD Texture Pack is damaged (textures/0123456789abcdef.png). Please copy or download it again.")},{"13-wrong-zip",()=>Message("This file could not be added","This ZIP file is not the Samurai Warriors HD Pack. Choose the original ZIP, without unpacking or repacking it.",()=>Discs(false))},{"10-uninstall",UninstallView},{"11-error",()=>Message("The game could not start","Your saved games are safe. Try Recommended settings, or open the log to see more details.",MainView,"example.log")},
+                {"05-discs",()=>{settingIndex=0;captureHd=false;Discs();}},{"05b-discs-hd-ready",()=>{captureHd=true;Discs();}},
+                {"05c-hd-offer",HdOffer},{"08-adding-pack",()=>Progress("Adding HD textures","Your ZIP file will not be changed.")},
+                {"08b-stop",()=>{Progress("Adding HD textures","Your ZIP file will not be changed.");stopText=StopPack;operation=new CancellationTokenSource();AskStop(true);operation=null;}},{"13-wrong-zip",()=>Message("This file could not be added","This ZIP file is not the Samurai Warriors HD Pack. Choose the original ZIP, without unpacking or repacking it.",()=>Discs())},{"10-uninstall",UninstallView},{"11-error",()=>Message("The game could not start","Your saved games are safe. Try Recommended settings, or open the log to see more details.",MainView,"example.log")},
                 {"12-main-missing",()=>{capture=false;MainView();capture=true;}}
             };
             foreach(var pair in views)foreach(double scale in new[]{1.0,1.5}) {
@@ -405,28 +388,30 @@ namespace Samurai {
             Atomic.Text(Path.Combine(folderPath,"layout-check.txt"),String.Join("\r\n",layoutWarnings.DefaultIfEmpty("PASS: no clipped text blocks detected at 100% or 150%.")));
             Atomic.Text(Path.Combine(folderPath,"font.txt"),titleFont.Source);
             Atomic.Text(Path.Combine(folderPath,"render-debug.txt"),"Canvas visible: "+canvas.IsVisible+"; size: "+canvas.RenderSize+"; visibility: "+canvas.Visibility+"; opacity: "+canvas.Opacity+"; tier: "+RenderCapability.Tier+"; child visible: "+((UIElement)canvas.Children[0]).IsVisible);
-            ini=new Ini("");DrawSettings();settingIndex=0;
+            ini=new Ini("");settingsPage=0;DrawSettings();settingIndex=0;
             var originalLines=ini.Lines;var originalEncoding=ini.Encoding;
             ini["INTERNAL_RESOLUTION"]="4";RecommendSettings();
             if(ini["INTERNAL_RESOLUTION"]!="2"||!Object.ReferenceEquals(originalLines,ini.Lines)||!Object.ReferenceEquals(originalEncoding,ini.Encoding))throw new InvalidOperationException("Recommended settings lost config metadata.");
             SettingsKey(Key.Down);SettingsKey(Key.Left);
             if(settingIndex!=1||ini["ASPECT"]!="4:3")throw new InvalidOperationException("Settings keyboard navigation check failed.");
-            CycleSetting(6,1);
+            SettingsKey(Key.PageDown);SettingsKey(Key.Down);SettingsKey(Key.Down);SettingsKey(Key.Right);
+            if(ini["CAMERA_SPEED"]!="6"||settingValues[2].Text!="6")throw new InvalidOperationException("Camera speed slider check failed.");
+            int import=Array.FindIndex(settings,s=>s.Key=="AUTO_IMPORT");CycleSetting(import,1);
             var off=Command.Build(root,"xl",ini);
             if(ini["AUTO_IMPORT"]!="0"||off.Env["PS2_IMPORT_FORGET"]!="1")throw new InvalidOperationException("IMPORT toggle check failed.");
-            CycleSetting(6,1);
+            CycleSetting(import,1);
             if(Command.Build(root,"xl",ini).Env.ContainsKey("PS2_IMPORT_FORGET"))throw new InvalidOperationException("IMPORT enable check failed.");
             Atomic.Text(Path.Combine(folderPath,"interaction-check.txt"),"PASS: settings up/down, left/right, value cycling, Recommended preserves config metadata, and IMPORT On/Off environment.");
             Close();
         }
         internal void CheckControls() {
             Action<bool,string> check=(ok,message)=>{if(!ok)throw new InvalidOperationException("Controls: "+message);};
-            ini=new Ini("");Settings();UpdateLayout();
+            ini=new Ini("");settingsPage=0;Settings();UpdateLayout();
             settingIndex=settings.Length-1;settingButtons[settingIndex].Focus();SettingsKey(Key.Down);
             check(Keyboard.FocusedElement==footer.Children[0],"down reaches footer");
             SettingsKey(Key.Right);SettingsKey(Key.Right);
             var controls=Keyboard.FocusedElement as Button;
-            check(controls!=null&&Object.Equals(controls.Content,"Controls"),"controller can reach Controls");
+            check(controls!=null&&Object.Equals(controls.Content,"Controllers"),"controller can reach Controls");
             controls.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
             check(view=="controls"&&settingValues[0].Text=="Controller 1"&&settingValues[1].Text=="Controller 2","default controller assignment");
             CycleSetting(0,1);
@@ -470,6 +455,7 @@ namespace Samurai {
                 if(!connected){previous=0;return;}
                 ushort buttons=state.Buttons;
                 if(state.LY>18000)buttons|=1;else if(state.LY< -18000)buttons|=2;
+                if(state.LX< -18000)buttons|=4;else if(state.LX>18000)buttons|=8;
                 ushort pressed=(ushort)(buttons&~previous);
                 if(buttons==previous&&DateTime.UtcNow>repeat){pressed=(ushort)(buttons&15);repeat=DateTime.UtcNow.AddMilliseconds(150);}
                 else if(buttons!=previous)repeat=DateTime.UtcNow.AddMilliseconds(450);
@@ -478,11 +464,12 @@ namespace Samurai {
                     if((pressed&3)!=0)Choose((pressed&1)!=0?-1:1);
                     if((pressed&0x1010)!=0){await Play(selected);return;}
                     if((pressed&0x4000)!=0){Settings();return;}
-                    if((pressed&0x8000)!=0){Discs(false);return;}
+                    if((pressed&0x8000)!=0){Discs();return;}
                     if((pressed&0x2000)!=0)Back();
                     return;
                 }
                 if(view=="settings"||view=="controls") {
+                    if((pressed&0x300)!=0){SettingsKey((pressed&0x100)!=0?Key.PageUp:Key.PageDown);return;}  // LB, RB
                     if((pressed&3)!=0)SettingsKey((pressed&1)!=0?Key.Up:Key.Down);
                     if((pressed&12)!=0)SettingsKey((pressed&4)!=0?Key.Left:Key.Right);
                     if((pressed&0x1000)!=0) {

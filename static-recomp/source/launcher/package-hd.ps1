@@ -35,7 +35,6 @@ In Setup, or later in the game launcher (Add Discs), choose it or drag it onto
 the HD Texture Pack card. The launcher checks every file before using it.
 
 To turn the textures off or on: Settings > Enhanced Textures.
-Personal use only.
 "@ -replace '\r?\n',"`r`n"
 $target = Join-Path $Output 'Samurai Warriors HD Pack.zip'
 $temp = "$target.new"

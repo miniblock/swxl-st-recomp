@@ -9,11 +9,11 @@ $env:Path = @("$t\llvm-mingw\bin", "$t\cmake\bin", "$t\ninja", "$t\python", 'C:\
 $f = '../static-recomp/source'
 $ancho = '--pnach-section "Widescreen 16:9"'
 $juego, $programa, $pnach = switch ($Variante) {
-    'xl-16x9' { 'swxl', 'SLUS_210.80', "--pnach $f/SLUS-21080_0442B1BD.pnach --pnach $f/SLUS-21080_0442B1BD_autoimport.pnach --pnach $f/SLUS-21080_0442B1BD_pc.pnach $ancho" }
-    'purgatory' { 'swxl', 'SLUS_210.80', "--pnach $f/SLUS-21080_0442B1BD.pnach --pnach $f/SLUS-21080_0442B1BD_autoimport.pnach --pnach $f/SLUS-21080_0442B1BD_purgatory.pnach --pnach $f/SLUS-21080_0442B1BD_pc.pnach $ancho" }
-    'xl-4x3' { 'swxl', 'SLUS_210.80', "--pnach $f/SLUS-21080_0442B1BD_autoimport.pnach --pnach $f/SLUS-21080_0442B1BD_pc.pnach" }
-    'sw1-4x3' { 'sw1', 'SLUS_208.78', "--pnach $f/SLUS-20878_CF11CD83_pc.pnach" }
-    'sw1-16x9' { 'sw1', 'SLUS_208.78', "--pnach $f/SLUS-20878_CF11CD83.pnach --pnach $f/SLUS-20878_CF11CD83_pc.pnach $ancho" }
+    'xl-16x9' { 'swxl', 'SLUS_210.80', "--pnach $f/SLUS-21080_0442B1BD.pnach --pnach $f/SLUS-21080_0442B1BD_autoimport.pnach --pnach $f/SLUS-21080_0442B1BD_whistle.pnach --pnach $f/SLUS-21080_0442B1BD_pc.pnach --pnach $f/SLUS-21080_0442B1BD_aspect.pnach $ancho" }
+    'purgatory' { 'swxl', 'SLUS_210.80', "--pnach $f/SLUS-21080_0442B1BD.pnach --pnach $f/SLUS-21080_0442B1BD_autoimport.pnach --pnach $f/SLUS-21080_0442B1BD_whistle.pnach --pnach $f/SLUS-21080_0442B1BD_purgatory.pnach --pnach $f/SLUS-21080_0442B1BD_pc.pnach --pnach $f/SLUS-21080_0442B1BD_aspect.pnach $ancho" }
+    'xl-4x3' { 'swxl', 'SLUS_210.80', "--pnach $f/SLUS-21080_0442B1BD_autoimport.pnach --pnach $f/SLUS-21080_0442B1BD_whistle.pnach --pnach $f/SLUS-21080_0442B1BD_pc.pnach" }
+    'sw1-4x3' { 'sw1', 'SLUS_208.78', "--pnach $f/SLUS-20878_CF11CD83_whistle.pnach --pnach $f/SLUS-20878_CF11CD83_pc.pnach" }
+    'sw1-16x9' { 'sw1', 'SLUS_208.78', "--pnach $f/SLUS-20878_CF11CD83.pnach --pnach $f/SLUS-20878_CF11CD83_whistle.pnach --pnach $f/SLUS-20878_CF11CD83_pc.pnach --pnach $f/SLUS-20878_CF11CD83_aspect.pnach $ancho" }
 }
 # Icono propio del juego (Purgatory tiene el suyo); se toca el .rc para que se vuelva a incrustar
 $icono = if ($Variante -eq 'purgatory') { 'purgatory.ico' } else { 'samurai.ico' }

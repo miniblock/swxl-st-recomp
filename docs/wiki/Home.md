@@ -10,7 +10,9 @@ The original game program is converted to C++ ahead of time and compiled as a 64
 
 ## Contents
 
-- [Launcher Menu](Launcher-Menu.md): Installing, choosing a game, settings, adding discs, updating and uninstalling
+- [What's New](Whats-New.md): What each version added and fixed
+- [Installation](Installation.md): Step by step, with the HD interface and the HD textures
+- [Launcher Menu](Launcher-Menu.md): Choosing a game, settings, adding discs, updating and uninstalling
 - [Recomp Menu (F1)](Recomp-Menu.md): Picture, resolution and key options available while you play
 - [Game Menus](Game-Menus.md): The menus of the original games, and what IMPORT adds
 - [Purgatory Castle](Purgatory-Castle.md): How to play the tower
@@ -25,16 +27,23 @@ The original game program is converted to C++ ahead of time and compiled as a 64
 
 | Game | Disc | Needed for |
 |---|---|---|
-| Samurai Warriors: Xtreme Legends | `SLUS_210.80` | Xtreme Legends and Purgatory Castle. Setup requires it |
+| Samurai Warriors: Xtreme Legends | `SLUS_210.80` | Xtreme Legends and Purgatory Castle |
 | Samurai Warriors | `SLUS_208.78` | Samurai Warriors, Purgatory Castle, and the extra content in Xtreme Legends |
+
+Setup needs both.
+
+- Optional: `sw_hd_gui_elements.zip`, the HD interface. It is a separate file, offered next to Setup.
 
 ## First steps
 
-1. Keep `Samurai Warriors Setup.exe` and `Samurai Warriors.data` **in the same folder**.
-2. Open `Samurai Warriors Setup.exe` and choose where to install.
-3. Add your disc images. You can also add the optional HD Texture Pack.
-4. Select **Install**, then open **Samurai Warriors** from the desktop or the Start menu.
-5. Choose a game and select **Play**.
+The [Installation](Installation.md) guide explains each one with pictures.
+
+1. Open `Samurai Warriors Setup.exe`. It is a single file.
+2. Choose your two disc images. Both are required.
+3. Choose where to install. **Create HD textures** is optional and can also be done later, in the launcher.
+4. Select **Install**. Your PC builds the games, which takes several minutes, and the launcher opens when it finishes. Later, open **Samurai Warriors** from the desktop. If another program already has a shortcut with that name, ours is called **Samurai Warriors (Recomp)**.
+5. For sharp letters, menu labels and button symbols, select **Add Discs** and choose `sw_hd_gui_elements.zip` in the **HD Interface** card.
+6. Choose a game and select **Play**.
 
 ![Launcher](../screenshots/launcher.jpg)
 

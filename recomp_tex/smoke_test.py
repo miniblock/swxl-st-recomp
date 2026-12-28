@@ -1,9 +1,11 @@
-"""Arranque real de los cuatro exe del paquete, con datos y card privados: python smoke_test.py <carpeta>"""
+"""Arranque real de los cuatro exe del paquete, con datos y card privados: python smoke_test.py <carpeta nueva para las pruebas>"""
 import os, shutil, subprocess, sys, time
 from pathlib import Path
 from PIL import Image
 P = Path(__file__).resolve().parents[1] / 'static-recomp'
-O = Path(sys.argv[1]).resolve(); shutil.rmtree(O, ignore_errors=True); O.mkdir(parents=True)
+O = Path(sys.argv[1]).resolve()
+if O.exists() and not (O / '.humo').exists(): sys.exit(f'{O} ya existe y no es una prueba de smoke_test.py: usa una carpeta nueva')
+shutil.rmtree(O, ignore_errors=True); O.mkdir(parents=True); (O / '.humo').touch()
 card = next((P / 'memcard').glob('*.ps2'))
 for n, exe, g, prog, iso in (('xl-16x9', 'SamuraiWarriorsXL', 'xl', 'programa-16x9', 'SW-XL'), ('xl-4x3', 'SamuraiWarriorsXL-4x3', 'xl', 'programa-4x3', 'SW-XL'),
                              ('sw1-16x9', 'SamuraiWarriors', 'sw1', 'programa-16x9', 'SW1'), ('sw1-4x3', 'SamuraiWarriors-4x3', 'sw1', None, 'SW1')):

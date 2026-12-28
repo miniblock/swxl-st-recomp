@@ -31,7 +31,30 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## Not included
+## HD interface (`sw_hd_gui_elements.zip`)
 
-These were used during development and are **not** distributed here: game discs and data, HD and upscaled textures, fonts, artwork, the ElHecht widescreen patches, the UltraMix Balanced model, and the text headers generated from fonts.
+This ZIP is offered apart from the source code. It holds pictures only, and no font files.
 
+- Dialogue letters and names are drawn with Libre Franklin, under the SIL Open Font License. A copy of the license is inside the ZIP.
+- Menu labels are redrawn with typefaces close to the originals. Their colors are taken from the player's own discs.
+- Button icons were made with AI.
+
+## Installer (`Samurai.Warriors.Setup.exe`)
+
+The installer in Releases carries no game data. It builds the games from the player's own discs with these tools and libraries:
+
+| Component | License |
+|---|---|
+| [ps2-native-recomp](https://github.com/exoteric33/ps2-native-recomp), modified | MIT, above |
+| [LLVM](https://llvm.org), from [llvm-mingw](https://github.com/mstorsjo/llvm-mingw), with the MinGW-w64 runtime | Apache 2.0 with LLVM exceptions, and the MinGW-w64 licenses. Copies are in `bin/compiler` after installing |
+| [SDL2](https://www.libsdl.org) | zlib |
+| [wgpu-native](https://github.com/gfx-rs/wgpu-native) | MIT or Apache 2.0 |
+| [DirectX Shader Compiler](https://github.com/microsoft/DirectXShaderCompiler) | University of Illinois/NCSA (LLVM), MIT, and Microsoft terms for `dxil.dll` |
+| [Real-ESRGAN ncnn Vulkan](https://github.com/xinntao/Real-ESRGAN-ncnn-vulkan) and [ncnn](https://github.com/Tencent/ncnn) | MIT and BSD 3-Clause |
+| [UltraMix Balanced 4x](https://openmodeldb.info) by Kim2091, converted by [Upscayl](https://github.com/upscayl/upscayl) | CC BY-NC-SA 4.0: **not for commercial use** |
+
+The 16:9 picture uses the widescreen patches by **ElHecht**, from [PCSX2 patches](https://github.com/PCSX2/pcsx2_patches). The licenses of the HD texture tools are in `bin/upscaler/LICENSES.txt` after installing.
+
+## Not in the source code
+
+These were used during development and are **not** in this repository: game discs and data, HD and upscaled textures, fonts, artwork, the ElHecht widescreen patches, the UltraMix Balanced model, and the text headers generated from fonts.

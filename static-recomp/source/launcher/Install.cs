@@ -47,7 +47,7 @@ namespace Samurai {
     }
     sealed class Install {
         internal readonly List<string> Warnings=new List<string>();
-        internal string Root, SystemRoot;
+        internal string Root, SystemRoot, Shortcut; // Shortcut: its name on the desktop, null if it could not be made
         internal Package Package;
         internal const string Manifest="installed-files.tsv";
         [DllImport("kernel32.dll")] static extern bool IsProcessorFeaturePresent(uint feature);
@@ -69,7 +69,7 @@ namespace Samurai {
                 if(Directory.Exists(p))foreach(string f in Directory.GetFiles(p,"*",SearchOption.AllDirectories)){SafePath.Check(Root,f);existing=checked(existing+new FileInfo(f).Length);}
             }
             // Saves may need room twice: the backup and the verified copy in the new place.
-            return checked(Package.Expanded+copies+2*existing+256L*1024*1024);
+            return checked(Package.Expanded+copies+2*existing+Forge.WorkSpace);
         }
         internal static long Free(string path) { return new DriveInfo(Path.GetPathRoot(Path.GetFullPath(path))).AvailableFreeSpace; }
         internal static bool Saved(string rel) {
@@ -146,23 +146,32 @@ namespace Samurai {
             committed=true;
             Retire(work);
         }
+        const string Kit="kit\\";
+        static string Unpacked(string forge,string stage,string rel){return SafePath.Under(rel.StartsWith(Kit,StringComparison.OrdinalIgnoreCase)?forge:stage,rel);}
         internal void Run(List<Disc> discs,CancellationToken cancel,Action<double,string> progress,int failAfter) {
             string req=Requirements();if(req!=null)throw new InvalidOperationException(req);
             Transaction((work,stage)=>{
                 if(Free(Root)<Required(discs))throw new IOException("There is not enough free space. Choose a different drive or free some space.");
-                var package=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var package=new HashSet<string>(StringComparer.OrdinalIgnoreCase);string forge=Path.Combine(work,"forge");
+                var sources=new Dictionary<string,string>();
+                foreach(string game in new[]{"sw1","xl"}) {
+                    var given=discs.FirstOrDefault(d=>d.Game==game);string name=game=="xl"?"SW-XL.iso":"SW1.iso";
+                    string file=given!=null?given.FileName:new[]{"discs\\","discos\\"}.Select(d=>Path.Combine(Root,d+name)).FirstOrDefault(File.Exists);
+                    if(file==null)throw new FileNotFoundException("Choose your "+(game=="xl"?"Samurai Warriors: Xtreme Legends":"Samurai Warriors")+" disc image to continue.");
+                    sources[game]=file;
+                }
                 using(var z=Package.Open()) {
                     long done=0;
                     foreach(var e in z.Entries) {
                         cancel.ThrowIfCancellationRequested();
                         string rel=e.FullName.Replace('/','\\');
                         if(rel.EndsWith("\\")) {SafePath.Under(stage,rel.TrimEnd('\\'));continue;}
-                        string dest=SafePath.Under(stage,rel);
+                        string dest=Unpacked(forge,stage,rel);
                         if(!package.Add(rel) || HdPack.Owns(rel) || rel==Manifest || new[]{".setup","discs\\","saves\\","memcard\\"}.Any(s=>rel.StartsWith(s,StringComparison.OrdinalIgnoreCase)))throw new InvalidDataException("The package contains an unexpected file.");
                         Directory.CreateDirectory(Path.GetDirectoryName(dest));
                         using(var input=e.Open())using(var output=File.Create(dest)) {
                             byte[] b=new byte[1024*1024];int n;long written=0;
-                            while((n=input.Read(b,0,b.Length))>0){cancel.ThrowIfCancellationRequested();output.Write(b,0,n);written+=n;done+=n;progress(.65*done/Math.Max(1,Package.Expanded),"Installing "+rel);}
+                            while((n=input.Read(b,0,b.Length))>0){cancel.ThrowIfCancellationRequested();output.Write(b,0,n);written+=n;done+=n;progress(.06*done/Math.Max(1,Package.Expanded),"Preparing files");}
                             if(written!=e.Length)throw new InvalidDataException("The package contains an incomplete file.");
                         }
                     }
@@ -173,12 +182,19 @@ namespace Samurai {
                 foreach(string line in File.ReadAllLines(checks)) {
                     cancel.ThrowIfCancellationRequested();
                     string[] a=line.Split('\t');if(a.Length!=2)throw new InvalidDataException("The package checksum list is damaged.");
-                    string file=SafePath.Under(stage,a[0]);
+                    string file=Unpacked(forge,stage,a[0].Replace('/','\\'));
                     if(!File.Exists(file)||Atomic.Hash(file)!=a[1])throw new InvalidDataException("A package file is damaged: "+a[0]+". Please copy Setup again.");
                     hashes[a[0].Replace('/','\\')]=a[1];
                 }
                 File.Delete(checks);package.Remove(Checksums);
                 if(package.Any(rel=>!hashes.ContainsKey(rel)))throw new InvalidDataException("The package checksum list is incomplete.");
+                // What only serves to build stays out of the installation; what is built joins it.
+                foreach(string rel in package.Where(k=>k.StartsWith(Kit,StringComparison.OrdinalIgnoreCase)).ToArray()){package.Remove(rel);hashes.Remove(rel);}
+                string hd=new[]{"textures","texturas"}.Select(d=>Path.Combine(Root,d)).FirstOrDefault(d=>File.Exists(Path.Combine(d,"textures_index.tsv")));
+                new Forge(forge,stage,sources,hd,cancel,(p,s)=>progress(.06+.86*p,s)).Run();
+                foreach(string file in Directory.GetFiles(stage,"*",SearchOption.AllDirectories)) {
+                    string rel=file.Substring(stage.Length+1);if(package.Add(rel))hashes[rel]=Atomic.Hash(file);
+                }
                 // New config keys are merged without overwriting existing preferences.
                 string oldConfig=Path.Combine(Root,"config.ini"),newConfig=Path.Combine(stage,"config.ini");
                 if(File.Exists(oldConfig)) {
@@ -187,14 +203,14 @@ namespace Samurai {
                     ini.Save(newConfig,old);
                 }
                 hashes["config.ini"]=Atomic.Hash(newConfig);
-                progress(.66,"Keeping your saved games safe");
+                progress(.92,"Keeping your saved games safe");
                 BackupSaves();
                 StageMigration(stage,package,cancel);
                 CardSeed.Ensure(stage,Root);
                 foreach(var d in discs) {
                     string existing=Path.Combine(Root,"discs\\"+(d.Game=="xl"?"SW-XL.iso":"SW1.iso"));
                     string legacy=Path.Combine(Root,"discos\\"+(d.Game=="xl"?"SW-XL.iso":"SW1.iso"));
-                    if(!File.Exists(existing) && !File.Exists(legacy)) d.Place(stage,cancel,(p,s)=>progress(.68+.17*p,s));
+                    if(!File.Exists(existing) && !File.Exists(legacy)) d.Place(stage,cancel,(p,s)=>progress(.92+.05*p,s));
                 }
                 // Only package-owned files enter the uninstall manifest; generated files stay user-owned.
                 var manifest=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
@@ -203,28 +219,74 @@ namespace Samurai {
                 KeepHdTextures(stage,manifest);
                 foreach(var pair in ReadManifest(Root)) {
                     if(manifest.ContainsKey(pair.Key))continue;
-                    if(package.Contains(pair.Key)||HdPack.Owns(pair.Key)||Saved(pair.Key))manifest[pair.Key]=pair.Value;
+                    if(package.Contains(pair.Key)||HdPack.Keeps(pair.Key)||Saved(pair.Key))manifest[pair.Key]=pair.Value;
                     else retire.Add(new[]{pair.Key,"",pair.Value}); // from an earlier version, no longer used
                 }
                 WriteManifest(stage,manifest);
-                Commit(work,stage,cancel,progress,.86,failAfter);
-                SystemEntries.Create(Root,SystemRoot);
+                Commit(work,stage,cancel,progress,.97,failAfter);
+                Shortcut=SystemEntries.Create(Root,SystemRoot);
                 progress(1,"Ready to play");
             });
         }
         // Adds the player's HD texture pack to an installation, or replaces an older one, all or nothing.
         internal void AddPack(HdPack pack,CancellationToken cancel,Action<double,string> progress,int failAfter=0) {
-            if(!Existing(Path.GetFullPath(Root)))throw new IOException("Install Samurai Warriors before adding the HD Texture Pack.");
+            if(pack.Gui){AddGui(pack,cancel,progress,failAfter);return;}
+            AddHd(pack.Expanded,stage=>{pack.Extract(stage,cancel,(p,s)=>progress(.88*p,s));return pack.Files.ToDictionary(f=>f.Key,f=>f.Value.Value,StringComparer.OrdinalIgnoreCase);},cancel,progress,failAfter);
+        }
+        // Our letters and button symbols. The pictures with the symbols are made here, on those of the player's own disc.
+        void AddGui(HdPack pack,CancellationToken cancel,Action<double,string> progress,int failAfter) {
+            string disc=Path.Combine(Root,"discs\\SW-XL.iso");
+            if(!Existing(Path.GetFullPath(Root)))throw new IOException("Install Samurai Warriors before adding the HD interface.");
+            if(!File.Exists(disc))throw new IOException("Add your Samurai Warriors: Xtreme Legends disc first: the button symbols are drawn on its pictures.");
             Transaction((work,stage)=>{
-                if(Free(Root)<pack.Expanded+256L*1024*1024)throw new IOException("The HD Texture Pack needs "+Disc.Size(pack.Expanded+256L*1024*1024)+" of free space.");
+                long size=pack.Expanded+256L*1024*1024;if(Free(Root)<size)throw new IOException("The HD interface needs "+Disc.Size(size)+" of free space.");
+                pack.Extract(stage,cancel,(p,s)=>progress(.2*p,s));
+                var manifest=ReadManifest(Root);foreach(var f in pack.Files)manifest[f.Key]=f.Value.Value;
+                Symbols(stage,disc,Path.Combine(stage,HdPack.GuiFolder),Path.Combine(Root,"textures"),manifest,cancel,progress,.2);
+                foreach(string rel in HdPack.BuildGui(stage,stage,Root))manifest[rel]=Atomic.Hash(Path.Combine(stage,rel));
+                WriteManifest(stage,manifest);
+                Commit(work,stage,cancel,progress,.9,failAfter);
+                progress(1,"HD interface ready");
+            });
+        }
+        static void Symbols(string stage,string disc,string icons,string hd,Dictionary<string,string> manifest,CancellationToken cancel,Action<double,string> progress,double at) {
+            progress(at,"Adding the button symbols");string textures=Path.Combine(stage,"textures");
+            string gui=Path.Combine(stage,HdPack.GuiFolder);Directory.CreateDirectory(gui);
+            using(var xl=Disc.OpenSource(disc)){Artwork.Buttons(xl,icons,textures,hd,cancel);Artwork.Lettering(xl,icons,gui,cancel);}
+            string first=Path.Combine(Path.GetDirectoryName(disc),"SW1.iso");double shown=at;
+            Artwork.Label(name=>name=="xl"?Disc.OpenSource(disc):File.Exists(first)?Disc.OpenSource(first):null,icons,gui,cancel,p=>{lock(manifest)if(p>=shown+.05||p>=1){shown=p;progress(at+(.88-at)*p,"Drawing the words of the menus");}});
+            foreach(var r in Artwork.Labels(icons)){string file=Path.Combine(gui,r[5]);if(File.Exists(file))manifest[file.Substring(stage.Length+1)]=Atomic.Hash(file);}
+            foreach(var k in Artwork.WordKeys){string file=Path.Combine(gui,k[0]+".png");if(File.Exists(file))manifest[file.Substring(stage.Length+1)]=Atomic.Hash(file);}
+            foreach(string set in Artwork.Sets)foreach(string file in Directory.GetFiles(Path.Combine(textures,"buttons_"+set),"*.png"))manifest[file.Substring(stage.Length+1)]=Atomic.Hash(file);
+        }
+        // The same with the textures HdMaker left ready.
+        internal void AddMade(CancellationToken cancel,Action<double,string> progress,int failAfter=0) {
+            AddHd(0,stage=>{
+                var files=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);string[] made=Directory.GetFiles(HdMaker.Folder(Root));Directory.CreateDirectory(Path.Combine(stage,"textures"));
+                foreach(string f in made) {
+                    cancel.ThrowIfCancellationRequested();string rel="textures\\"+Path.GetFileName(f);if(!HdPack.Owns(rel))continue;
+                    Disc.Link(f,Path.Combine(stage,rel));files[rel]=Atomic.Hash(f);progress(.88*files.Count/made.Length,"Adding HD textures");
+                }
+                return files;
+            },cancel,progress,failAfter);
+            try{HdMaker.Clean(Root);}catch(IOException){}catch(UnauthorizedAccessException){}
+        }
+        void AddHd(long size,Func<string,Dictionary<string,string>> fill,CancellationToken cancel,Action<double,string> progress,int failAfter) {
+            if(!Existing(Path.GetFullPath(Root)))throw new IOException("Install Samurai Warriors before adding the HD textures.");
+            Transaction((work,stage)=>{
+                size+=256L*1024*1024;if(Free(Root)<size)throw new IOException("The HD textures need "+Disc.Size(size)+" of free space.");
                 bool first=!HdPack.Installed(Root);
-                pack.Extract(stage,cancel,(p,s)=>progress(.9*p,s));
+                var files=fill(stage);
                 var manifest=ReadManifest(Root);
-                foreach(string rel in manifest.Keys.Where(k=>HdPack.Owns(k)&&!pack.Files.ContainsKey(k)).ToArray()) {
+                // the button symbols are drawn again, now on the HD pictures
+                string disc=Path.Combine(Root,"discs\\SW-XL.iso");bool gui=HdPack.GuiInstalled(Root);
+                if(gui&&File.Exists(disc))Symbols(stage,disc,Path.Combine(Root,HdPack.GuiFolder),Path.Combine(stage,"textures"),manifest,cancel,progress,.88);
+                foreach(string rel in manifest.Keys.Where(k=>HdPack.Owns(k)&&!files.ContainsKey(k)).ToArray()) {
                     retire.Add(new[]{rel,"",manifest[rel]});manifest.Remove(rel);
                 }
-                foreach(var f in pack.Files)manifest[f.Key]=f.Value.Value;
+                foreach(var f in files)manifest[f.Key]=f.Value;
                 foreach(string rel in HdPack.BuildIndexes(Path.Combine(stage,HdPack.Index),stage,Root))manifest[rel]=Atomic.Hash(Path.Combine(stage,rel));
+                if(gui)foreach(string rel in HdPack.BuildGui(stage,stage,Root))manifest[rel]=Atomic.Hash(Path.Combine(stage,rel));
                 string config=Path.Combine(Root,"config.ini"),staged=Path.Combine(stage,"config.ini");
                 if(first&&File.Exists(config)) {
                     var ini=new Ini(config);ini["HD_TEXTURES"]="1";ini.Save(staged,false);
@@ -254,7 +316,7 @@ namespace Samurai {
             string index=now(HdPack.Index);if(index==null)return;
             try {
                 foreach(string rel in HdPack.BuildIndexes(index,stage,stage,Root))manifest[rel]=Atomic.Hash(Path.Combine(stage,rel));
-            }catch(InvalidDataException){Warnings.Add("The HD texture list could not be read. Add the HD Texture Pack again.");return;}
+            }catch(InvalidDataException){Warnings.Add("The HD texture list could not be read. Create the HD textures again in Add Discs.");return;}
             string signs=Path.Combine(stage,"textures\\purgatory\\textures_check.tsv"),check=Path.Combine(stage,HdPack.Check);
             if(now(HdPack.Check)==null&&File.Exists(signs)){File.Copy(signs,check);manifest[HdPack.Check]=Atomic.Hash(check);}
         }
@@ -334,7 +396,7 @@ namespace Samurai {
             foreach(string oldRel in Old("datos")) {
                 string rel=Names.PathName(oldRel);
                 bool purgatory=rel.StartsWith("data\\purgatory\\",StringComparison.OrdinalIgnoreCase);
-                if(LiveHeaders(rel)||package.Contains(rel)&&!Saved(rel))retire.Add(new[]{oldRel,"","*"});
+                if(LiveHeaders(rel)||rel=="data\\purgatory\\pool.bin"||package.Contains(rel)&&!Saved(rel))retire.Add(new[]{oldRel,"","*"});
                 else if(purgatory||Saved(rel)||rel.EndsWith("\\last.log"))StageCopy(stage,oldRel,cancel);
                 else Warnings.Add("Unrecognized file kept: "+oldRel);
             }
@@ -438,6 +500,7 @@ namespace Samurai {
             }
             // Files created by the game, disc images and backups are never installer-owned.
             // Even "remove settings" removes only unchanged, manifest-owned files.
+            HdMaker.Clean(Root);
             SystemEntries.Remove(Root,SystemRoot);
             File.Delete(manifest);
             foreach(string d in Directory.GetDirectories(Root))if((File.GetAttributes(d)&FileAttributes.ReparsePoint)==0)RemoveEmpty(d);
@@ -446,13 +509,34 @@ namespace Samurai {
     }
     static class SystemEntries {
         const string Key=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\SamuraiWarriorsStatic";
-        static string[] Links(string testRoot) {
-            return String.IsNullOrEmpty(testRoot)?new[]{
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),"Samurai Warriors.lnk"),
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),"Purgatory Castle.lnk"),
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),"Samurai Warriors\\Samurai Warriors.lnk"),
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),"Samurai Warriors\\Purgatory Castle.lnk")}:
-                new[]{Path.Combine(testRoot,"Desktop\\Samurai Warriors.lnk.test"),Path.Combine(testRoot,"Desktop\\Purgatory Castle.lnk.test"),Path.Combine(testRoot,"Start Menu\\Samurai Warriors.lnk.test"),Path.Combine(testRoot,"Start Menu\\Purgatory Castle.lnk.test")};
+        const string App="Samurai Warriors.exe",Other=" (Recomp)";
+        static string Folder(string testRoot,bool menu) {
+            if(!String.IsNullOrEmpty(testRoot))return Path.Combine(Path.GetFullPath(testRoot),menu?"Start Menu":"Desktop");
+            return menu?Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),"Samurai Warriors"):Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+        }
+        static string[] Links(string folder){return new[]{Path.Combine(folder,"Samurai Warriors.lnk"),Path.Combine(folder,"Purgatory Castle.lnk")};}
+        // The only shortcut is Samurai Warriors on the desktop: the launcher opens every game. Earlier versions made one for Purgatory
+        // Castle and two in the Start menu: those of this installation, or of one already deleted, are taken away.
+        static void ClearOld(string root,string testRoot) {
+            string menu=Folder(testRoot,true),exe=Path.Combine(root,App),tower=Path.Combine(Folder(testRoot,false),"Purgatory Castle.lnk");
+            foreach(string file in Links(menu).Concat(new[]{tower,Renamed(tower)}))try {
+                if(!File.Exists(file))continue;
+                string target=Target(file);
+                if(String.Equals(target,exe,StringComparison.OrdinalIgnoreCase)||target.EndsWith("\\"+App,StringComparison.OrdinalIgnoreCase)&&!File.Exists(target))File.Delete(file);
+            }catch(Exception) {}
+            try{if(Directory.Exists(menu)&&!Directory.EnumerateFileSystemEntries(menu).Any())Directory.Delete(menu);}catch(Exception) {}
+        }
+        static string Renamed(string file){return Path.Combine(Path.GetDirectoryName(file),Path.GetFileNameWithoutExtension(file)+Other+".lnk");}
+        static void Link(string file,Action<dynamic> use) {
+            dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+            try{dynamic shortcut=shell.CreateShortcut(file);try{use(shortcut);}finally{Marshal.FinalReleaseComObject(shortcut);}}finally{Marshal.FinalReleaseComObject(shell);}
+        }
+        static string Target(string file){string target=null;Link(file,l=>target=(string)l.TargetPath);return target??"";}
+        // A name is free when nothing has it, or when it opens this program: here, in another folder, or in one already deleted.
+        static bool Free(string file) {
+            if(!File.Exists(file))return true;
+            string target=Target(file);if(!target.EndsWith("\\"+App,StringComparison.OrdinalIgnoreCase))return false;
+            return !File.Exists(target)||Install.Existing(Path.GetDirectoryName(target));
         }
         // The folder Setup offers first: the last installation, or a copy made by hand in the usual place.
         internal static string Installed() {
@@ -462,43 +546,32 @@ namespace Samurai {
                 if(!String.IsNullOrEmpty(dir) && Install.Existing(dir))return dir;
             return null;
         }
-        internal static void Create(string root,string testRoot) {
-            string[] links=Links(testRoot);
-            for(int i=0;i<links.Length;i++) {
-                string file=links[i];Directory.CreateDirectory(Path.GetDirectoryName(file));
-                bool purgatory=i==1||i==3;
-                string exe=Path.Combine(root,"Samurai Warriors.exe"),args=purgatory?"--play purgatory":"",icon=Path.Combine(root,purgatory?"purgatory.ico":"samurai.ico");
-                if(!String.IsNullOrEmpty(testRoot))Atomic.Text(file,exe+"\r\n"+args+"\r\n"+icon);
-                else {
-                    if(File.Exists(file)) {
-                        dynamic existingShell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
-                        dynamic existing=existingShell.CreateShortcut(file);
-                        string target=existing.TargetPath;
-                        Marshal.FinalReleaseComObject(existing);Marshal.FinalReleaseComObject(existingShell);
-                        if(!String.Equals(target,exe,StringComparison.OrdinalIgnoreCase))throw new IOException("A shortcut named Samurai Warriors already belongs to a different application.");
-                    }
-                    dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
-                    dynamic shortcut=shell.CreateShortcut(file);
-                    shortcut.TargetPath=exe;shortcut.Arguments=args;shortcut.WorkingDirectory=root;shortcut.IconLocation=icon;shortcut.Description=purgatory?"Play Purgatory Castle":"Play Samurai Warriors";shortcut.Save();
-                    Marshal.FinalReleaseComObject(shortcut);Marshal.FinalReleaseComObject(shell);
+        // The game is already installed here, so nothing in this step may stop Setup. A shortcut of another program is left alone
+        // and ours takes a second name. Returns the name on the desktop, or null if there is none.
+        internal static string Create(string root,string testRoot) {
+            string shown=null,exe=Path.Combine(root,App);
+            try {
+                string file=Links(Folder(testRoot,false))[0];Directory.CreateDirectory(Path.GetDirectoryName(file));
+                if(!Free(file))file=Renamed(file);
+                if(Free(file)) {
+                    Link(file,l=>{l.TargetPath=exe;l.Arguments="";l.WorkingDirectory=root;l.IconLocation=Path.Combine(root,"samurai.ico");l.Description="Play Samurai Warriors";l.Save();});
+                    shown=Path.GetFileNameWithoutExtension(file);
                 }
-            }
-            string uninstall=Command.Quote(Path.Combine(root,"Samurai Warriors.exe"))+" --uninstall";
-            if(!String.IsNullOrEmpty(testRoot)){Atomic.Text(Path.Combine(testRoot,"uninstall-entry.test"),root+"\r\n"+uninstall);return;}
-            using(var k=Registry.CurrentUser.CreateSubKey(Key)) {
+            }catch(Exception) {}
+            ClearOld(root,testRoot);
+            string uninstall=Command.Quote(exe)+" --uninstall";
+            if(!String.IsNullOrEmpty(testRoot)){Atomic.Text(Path.Combine(testRoot,"uninstall-entry.test"),root+"\r\n"+uninstall);return shown;}
+            try{using(var k=Registry.CurrentUser.CreateSubKey(Key)) {
                 k.SetValue("DisplayName","Samurai Warriors");k.SetValue("Publisher","Personal installation");
                 k.SetValue("DisplayVersion",AppVersion.Number);k.SetValue("InstallLocation",root);k.SetValue("UninstallString",uninstall);
                 k.SetValue("DisplayIcon",Path.Combine(root,"samurai.ico"));k.SetValue("NoModify",1);k.SetValue("NoRepair",1);
-            }
+            }}catch(Exception) {}
+            return shown;
         }
         internal static void Remove(string root,string testRoot) {
-            foreach(string file in Links(testRoot))if(File.Exists(file)) {
-                if(!String.IsNullOrEmpty(testRoot)){File.Delete(file);continue;}
-                dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
-                dynamic shortcut=shell.CreateShortcut(file);string target=shortcut.TargetPath;
-                Marshal.FinalReleaseComObject(shortcut);Marshal.FinalReleaseComObject(shell);
-                if(String.Equals(target,Path.Combine(root,"Samurai Warriors.exe"),StringComparison.OrdinalIgnoreCase))File.Delete(file);
-            }
+            ClearOld(root,testRoot);
+            foreach(string file in Links(Folder(testRoot,false)).SelectMany(f=>new[]{f,Renamed(f)}))
+                try{if(File.Exists(file)&&String.Equals(Target(file),Path.Combine(root,App),StringComparison.OrdinalIgnoreCase))File.Delete(file);}catch(Exception) {}
             if(!String.IsNullOrEmpty(testRoot)){string f=Path.Combine(testRoot,"uninstall-entry.test");if(File.Exists(f))File.Delete(f);return;}
             using(var k=Registry.CurrentUser.OpenSubKey(Key))if(k==null || !String.Equals((string)k.GetValue("InstallLocation"),root,StringComparison.OrdinalIgnoreCase))return;
             Registry.CurrentUser.DeleteSubKeyTree(Key,false);
